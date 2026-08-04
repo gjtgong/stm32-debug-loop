@@ -1,4 +1,6 @@
-﻿# stm32-debug-loop 板级配置模板 —— 复制为你的板子 profile 并填真实值
+﻿# 注意：此文件必须保持 UTF-8 with BOM 编码（PS 5.1 的 Import-PowerShellDataFile
+# 解析非 ASCII 内容需要 BOM；否则中文 expected_regex 会变成乱码、静默不匹配）
+# stm32-debug-loop 板级配置模板 —— 复制为你的板子 profile 并填真实值
 @{
     target = @{
         device    = 'STM32N647'                 # 仅作标识
@@ -31,6 +33,6 @@
     }
 
     reset = @{
-        method = 'stlink_hard_reset'             # stlink_hard_reset | server_reset | none
+        method = 'stlink_hard_reset'             # stlink_hard_reset | none（server_reset 暂未实现）
     }
 }
