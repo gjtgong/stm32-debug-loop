@@ -84,8 +84,12 @@ function New-GdbLoadScript {
         [Parameter(Mandatory=$true)][string]$OutputPath
     )
     $template = Get-Content -Raw -LiteralPath $TemplatePath
+    # gdb's command-line parser treats backslashes as escape sequences, so a
+    # Windows path like C:\Users\... would be mangled to C:Users.... Normalize
+    # to forward slashes for the file "..." line.
+    $elf = $Config.project.elf -replace '\\', '/'
     $script = $template.
-        Replace('{{ELF}}', $Config.project.elf).
+        Replace('{{ELF}}', $elf).
         Replace('{{PORT}}', [string]$Config.target.gdb_port).
         Replace('{{VECTOR}}', $Config.project.vector_table_address)
     # UTF-8 without BOM: Set-Content -Encoding UTF8 on Windows PowerShell 5.1
