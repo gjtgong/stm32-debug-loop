@@ -3,3 +3,4 @@ logs/*
 *.log
 *.raw
 *.pid
+*.stlink.txt
