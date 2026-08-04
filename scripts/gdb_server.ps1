@@ -38,6 +38,7 @@ if ($Action -eq 'Stop') {
 $serverExe = Resolve-GdbServerExe $cfg
 $cmd = "-p $($cfg.target.gdb_port) -d -k -m $($cfg.target.apid)"
 if (-not [string]::IsNullOrWhiteSpace($cfg.target.serial)) { $cmd += " -i $($cfg.target.serial)" }
+# 注意：路径不能以反斜杠结尾，否则会吞掉引号（Windows 命令行规则）
 if (-not [string]::IsNullOrWhiteSpace($cfg.external_loader)) { $cmd += " -el `"$($cfg.external_loader)`"" }
 $cmd += " -cp `"$($cfg.cube_programmer)`""
 if (-not $LogFile) { $LogFile = Join-Path $PSScriptRoot '..\logs\gdb-server.log' }
@@ -48,7 +49,9 @@ if ($DryRun) {
     exit 0
 }
 
-New-Item -ItemType Directory -Force -Path (Split-Path $LogFile -Parent) | Out-Null
+if (Test-Path -LiteralPath $LogFile) { Remove-Item -LiteralPath $LogFile -Force }
+$logDir = Split-Path $LogFile -Parent
+if ($logDir) { New-Item -ItemType Directory -Force -Path $logDir | Out-Null }
 $proc = Start-Process -FilePath $serverExe -ArgumentList $cmd -PassThru -WindowStyle Hidden
 Set-Content -LiteralPath $StateFile -Value $proc.Id -Encoding UTF8
 
@@ -56,7 +59,6 @@ $deadline = [DateTime]::UtcNow.AddSeconds($ReadyTimeoutSec)
 $ready = $false
 while ([DateTime]::UtcNow -lt $deadline) {
     Start-Sleep -Milliseconds 500
-    if ($proc.HasExited) { break }
     if (Test-Path -LiteralPath $LogFile) {
         $content = Get-Content -Raw -LiteralPath $LogFile -ErrorAction SilentlyContinue
         if ($content -match 'ST-LINK device initialization OK') { $ready = $true; break }
@@ -66,6 +68,7 @@ while ([DateTime]::UtcNow -lt $deadline) {
             exit 1
         }
     }
+    if ($proc.HasExited) { break }
 }
 if (-not $ready) {
     Write-Output "GDBSERVER_TIMEOUT pid=$($proc.Id) log=$LogFile"
