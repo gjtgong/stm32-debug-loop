@@ -1,0 +1,36 @@
+﻿# stm32-debug-loop 板级配置模板 —— 复制为你的板子 profile 并填真实值
+@{
+    target = @{
+        device    = 'STM32N647'                 # 仅作标识
+        core      = 'cortex-m55'
+        apid      = 1                            # GDB server -m：access_port_id
+        interface = 'SWD'                        # -d 固定 SWD
+        gdb_port  = 61234
+        serial    = ''                           # ST-LINK SN；单探头可留空
+    }
+    cube_programmer = 'C:\ST\...\tools\bin'      # STM32_Programmer_CLI 所在目录（server -cp）
+    gdb_server_exe  = ''                         # 留空自动搜 C:\ST 下的 ST-LINK_gdbserver.exe
+    gdb_exe         = ''                         # 留空用 GNU Arm Embedded Toolchain 默认路径
+    external_loader = ''                         # 外部 NOR flash 才需要；SRAM Debug 构建留空
+
+    serial = @{
+        console_port = ''                        # 如 COM11；空 = 视觉兜底（无自动判定）
+        baud         = 115200
+    }
+
+    project = @{
+        elf                  = 'C:\path\to\app.elf'
+        vector_table_address = '0x00000000'      # .isr_vector 实际 LMA（N6 Debug 是段基址+0x400）
+        build_cmd            = ''                # 可选：headless 编译命令；空 = 不编译
+    }
+
+    judgment = @{
+        expected_regex = 'boot complete|main'    # 命中=通过；空 = 只看 fail_regex
+        fail_regex     = 'HardFault|ASSERT'
+        capture_sec    = 15
+    }
+
+    reset = @{
+        method = 'stlink_hard_reset'             # stlink_hard_reset | server_reset | none
+    }
+}
