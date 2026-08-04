@@ -1,0 +1,9 @@
+set pagination off
+set confirm off
+file "{{ELF}}"
+target remote localhost:{{PORT}}
+load
+break main
+set $sp = *(unsigned int*){{VECTOR}}
+set $pc = *(unsigned int*)({{VECTOR}}+4)
+continue
