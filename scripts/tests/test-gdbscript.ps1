@@ -8,6 +8,8 @@ New-GdbLoadScript -Config $cfg -TemplatePath (Join-Path $PSScriptRoot '..\gdb_lo
 $text = Get-Content -Raw -LiteralPath $out
 Assert-Contains $text '05_Serial_Appli.elf' 'elf path substituted'
 Assert-Contains $text 'localhost:61234' 'port substituted'
+Assert-Contains $text '0x34000400' 'vector base substituted'
+Assert-Contains $text '(0x34000400+4)' 'vector+4 expression'
 Assert-Contains $text 'C:/Users' 'elf path forward-slashed'
 Assert-True ($text -notmatch [regex]::Escape('\\')) 'no backslashes in gdb script'
 Assert-True ($text -notmatch '\{\{') 'no leftover placeholders'
