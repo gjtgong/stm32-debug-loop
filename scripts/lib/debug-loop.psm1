@@ -10,6 +10,7 @@ function Read-BoardConfig {
 
 function Test-BoardConfig {
     [CmdletBinding()]
+    [OutputType([string[]])]
     param([Parameter(Mandatory=$true)][hashtable]$Config)
     $errors = [System.Collections.Generic.List[string]]::new()
     if (-not $Config.ContainsKey('target')) { $errors.Add('missing [target]') }
@@ -23,8 +24,24 @@ function Test-BoardConfig {
         if (-not $Config.project.ContainsKey('elf')) { $errors.Add('missing project.elf') }
         if (-not $Config.project.ContainsKey('vector_table_address')) { $errors.Add('missing project.vector_table_address') }
     }
+    if (-not $Config.ContainsKey('serial')) { $errors.Add('missing [serial]') }
+    else {
+        if (-not $Config.serial.ContainsKey('console_port')) { $errors.Add('missing serial.console_port') }
+        if (-not $Config.serial.ContainsKey('baud')) { $errors.Add('missing serial.baud') }
+    }
+    if (-not $Config.ContainsKey('reset')) { $errors.Add('missing [reset]') }
+    else {
+        if (-not $Config.reset.ContainsKey('method')) { $errors.Add('missing reset.method') }
+    }
     if (-not $Config.ContainsKey('judgment')) { $errors.Add('missing [judgment]') }
-    return $errors
+    else {
+        if (-not $Config.judgment.ContainsKey('expected_regex')) { $errors.Add('missing judgment.expected_regex') }
+        if (-not $Config.judgment.ContainsKey('fail_regex')) { $errors.Add('missing judgment.fail_regex') }
+        if (-not $Config.judgment.ContainsKey('capture_sec')) { $errors.Add('missing judgment.capture_sec') }
+    }
+    # Emit as a single array so callers always see a stable [string[]] contract
+    # (even for a single error), regardless of pipeline enumeration.
+    Write-Output -NoEnumerate @($errors)
 }
 
 function Resolve-GdbServerExe {
@@ -71,7 +88,9 @@ function New-GdbLoadScript {
         Replace('{{ELF}}', $Config.project.elf).
         Replace('{{PORT}}', [string]$Config.target.gdb_port).
         Replace('{{VECTOR}}', $Config.project.vector_table_address)
-    Set-Content -LiteralPath $OutputPath -Value $script -Encoding UTF8
+    # UTF-8 without BOM: Set-Content -Encoding UTF8 on Windows PowerShell 5.1
+    # prepends a BOM, which makes gdb -batch -x <script> fail on line 1.
+    [System.IO.File]::WriteAllText($OutputPath, $script)
     return $OutputPath
 }
 
@@ -82,10 +101,15 @@ function Invoke-GdbLoad {
         [Parameter(Mandatory=$true)][string]$ScriptPath,
         [Parameter(Mandatory=$true)][string]$LogPath
     )
+    # Local override: a caller with $ErrorActionPreference='Stop' (Tasks 5/7)
+    # would turn gdb's native stderr into a RemoteException before we can record
+    # it. Keep stderr capture working regardless of the caller's preference.
+    $ErrorActionPreference = 'Continue'
     $gdb = Resolve-GdbExe $Config
     $output = & $gdb -batch -x $ScriptPath 2>&1
     $text = $output -join "`n"
-    Set-Content -LiteralPath $LogPath -Value $text -Encoding UTF8
+    # BOM-free log, same rationale as New-GdbLoadScript.
+    [System.IO.File]::WriteAllText($LogPath, $text)
     return $text
 }
 
