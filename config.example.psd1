@@ -16,7 +16,7 @@
     external_loader = ''                         # 外部 NOR flash 才需要；SRAM Debug 构建留空
 
     serial = @{
-        console_port = ''                        # 如 COM11；空 = 视觉兜底（无自动判定）
+        console_port = ''                        # 兜底值；COM 口不固定，每次运行用 -ConsolePort 传当前端口
         baud         = 115200
     }
 

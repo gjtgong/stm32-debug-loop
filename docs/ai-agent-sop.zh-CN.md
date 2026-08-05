@@ -6,6 +6,10 @@
 - AI 不以对话记忆为准。每次动作前重读 `logs/iteration-<n>/iteration.json`、`serial.raw` 和本文档。
 - `iteration.json` 是上一轮的唯一权威结论；`serial.raw` 是不可改写的原始证据。
 
+## 1.1 COM 口不固定
+串口 COM 口会随 USB 重插改变（如 COM8 → COM11）。**每次运行前向使用者确认当前 COM 口**，
+用 `-ConsolePort` 传给 `run_debug_loop.ps1`，不要依赖 profile 里的默认值；无法确认时不要猜。
+
 ## 2. 上下文压缩/交接前的状态快照
 任何会话压缩、切换、交接前，必须在 `logs/handoff.md` 写一段快照：
 ```text

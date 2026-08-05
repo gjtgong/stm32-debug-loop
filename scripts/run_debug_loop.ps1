@@ -17,6 +17,8 @@ param(
     [switch]$DryRun,
     [string]$OutputDir = 'logs',
     [string]$ResetMethod = '',
+    [string]$ConsolePort = '',          # 覆盖 config 的串口（COM 口不固定，使用者每次告知）
+    [int]$Baud = 0,                     # 覆盖 config 的波特率
     [int]$GdbTimeoutSec = 15
 )
 Set-StrictMode -Version 2.0
@@ -69,6 +71,10 @@ for ($i = 1; $i -le $Iterations; $i++) {
     $reset = 'none'
     $serverState = ''
     try {
+        # effective serial port/baud: runtime overrides win, else config
+        $port = if ($ConsolePort) { $ConsolePort } else { $cfg.serial.console_port }
+        $baud = if ($Baud) { $Baud } else { $cfg.serial.baud }
+
         # 2) gdb server
         $serverLog = Join-Path $iterDir 'gdb-server.log'
         $serverState = Join-Path $iterDir 'gdbserver.pid'
@@ -92,11 +98,11 @@ for ($i = 1; $i -le $Iterations; $i++) {
         $summary = Join-Path $iterDir 'serial.json'
         $readyFile = Join-Path $iterDir 'serial.ready'
         $captureDur = $captureSec + $GdbTimeoutSec + 5
-        if ($cfg.serial.console_port) {
+        if ($port) {
             $serialJob = Start-Job -ScriptBlock {
                 param($cap, $port, $baud, $dur, $raw, $sum, $ready)
                 & $cap -Port $port -Baud $baud -DurationSec $dur -OutputFile $raw -SummaryFile $sum -ReadyFile $ready 2>&1 | Out-Null
-            } -ArgumentList (Join-Path $PSScriptRoot 'serial_capture.ps1'), $cfg.serial.console_port, $cfg.serial.baud, $captureDur, $rawFile, $summary, $readyFile
+            } -ArgumentList (Join-Path $PSScriptRoot 'serial_capture.ps1'), $port, $baud, $captureDur, $rawFile, $summary, $readyFile
 
             # wait for the port to be open before running gdb
             $deadline = [DateTime]::UtcNow.AddSeconds(20)
@@ -116,7 +122,7 @@ for ($i = 1; $i -le $Iterations; $i++) {
 
         # 6) wait for serial capture + judge
         $judge = [ordered]@{ status = 'visual-fallback'; reason = 'no console_port configured' }
-        if ($cfg.serial.console_port) {
+        if ($port) {
             if ($null -ne $serialJob) {
                 Wait-Job $serialJob -Timeout ($captureDur + 30) | Out-Null
                 Remove-Job $serialJob -Force
