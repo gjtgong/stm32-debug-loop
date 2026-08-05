@@ -103,16 +103,27 @@ function Invoke-GdbLoad {
     param(
         [hashtable]$Config,
         [Parameter(Mandatory=$true)][string]$ScriptPath,
-        [Parameter(Mandatory=$true)][string]$LogPath
+        [Parameter(Mandatory=$true)][string]$LogPath,
+        [int]$TimeoutSec = 60
     )
-    # Local override: a caller with $ErrorActionPreference='Stop' (Tasks 5/7)
-    # would turn gdb's native stderr into a RemoteException before we can record
-    # it. Keep stderr capture working regardless of the caller's preference.
     $ErrorActionPreference = 'Continue'
     $gdb = Resolve-GdbExe $Config
-    $output = & $gdb -batch -x $ScriptPath 2>&1
-    $text = $output -join "`n"
-    # BOM-free log, same rationale as New-GdbLoadScript.
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = $gdb
+    $psi.Arguments = "-batch -x `"$ScriptPath`""
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $proc = [System.Diagnostics.Process]::new()
+    $proc.StartInfo = $psi
+    [void]$proc.Start()
+    $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+    $stderrTask = $proc.StandardError.ReadToEndAsync()
+    if (-not $proc.WaitForExit($TimeoutSec * 1000)) {
+        $proc.Kill()
+        $proc.WaitForExit()
+    }
+    $text = $stdoutTask.Result + $stderrTask.Result
     [System.IO.File]::WriteAllText($LogPath, $text)
     return $text
 }
