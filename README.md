@@ -1,7 +1,52 @@
 # stm32-debug-loop
 
-通用 STM32 自主调试循环工具（Apache-2.0）。任何 ST-Link + GDB server 的
-STM32 板都可运行：检查 BOOT → 编译 → GDB server → gdb load/run → 串口正则判定
-→ 复位 → 循环，每阶段收集可核验证据。
+通用 STM32 自主调试循环工具（Apache-2.0）。任何 ST-Link + GDB server 的 STM32 板都能跑通：
+**检查 BOOT → 编译 → GDB server → gdb load/run → 串口正则判定 → 复位 → 循环**，每阶段收集可核验证据。
 
-> 状态：开发中，详见 `docs/specs/2026-08-04-stm32-debug-loop-design.md`
+## 快速开始
+
+```powershell
+# 1. 复制 config 模板并填写你的板子事实（.psd1 必须 UTF-8 with BOM，见下）
+Copy-Item config.example.psd1 myboard.config.psd1
+
+# 2. 运行单元测试（无硬件）
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/tests/test-config.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/tests/test-loop.ps1
+
+# 3. Dry-run（不碰硬件，检查命令生成）
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run_debug_loop.ps1 -Config profiles/atk-cnn647b.config.psd1 -Iterations 2 -DryRun
+
+# 4. 真机跑 3 轮（板子需在下载模式 BOOT1=1/BOOT0=0，串口已接）
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run_debug_loop.ps1 -Config profiles/atk-cnn647b.config.psd1 -Iterations 3
+```
+
+## 适配你自己的 STM32 板
+
+1. 复制 `config.example.psd1` 为 `myboard.config.psd1`，填：`target.apid`（多核板选 core）、
+   `target.gdb_port`、`cube_programmer`、`project.elf`、`project.vector_table_address`
+   （`.isr_vector` 的 LMA，可先用 `gdb load` 输出确认）、`serial.console_port`
+   （无串口留空=视觉兜底）、`judgment.expected_regex/fail_regex`、`reset.method`。
+2. 外部 flash 板型加 `external_loader` 路径；SRAM Debug 构建留空。
+3. **`.psd1` 必须保存为 UTF-8 with BOM**（PS 5.1 的 `Import-PowerShellDataFile` 解析非 ASCII
+   需要 BOM；否则中文 expected_regex 变乱码、静默不匹配）。
+4. 用 `-DryRun` 校验，再上真机。
+
+## AI 自主运行规范
+
+由 Claude/Codex 自主驱动循环时，必须遵守 `docs/ai-agent-sop.zh-CN.md`：证据即状态、
+上下文压缩前写 `logs/handoff.md` 状态快照、板级事实不靠记忆、防跑偏铁律（连续 3 次失败停止）。
+
+## 证据与输出
+
+每轮 `logs/iteration-<n>/`：build.log / gdb-server.log / gdb-load.log / serial.raw /
+serial.txt / serial.json / iteration.json / reset.log。`serial.raw` 是不可改写的原始证据。
+规则见 `docs/stm32n6-n647-sop.zh-CN.md`。
+
+## Vendored 脚本
+
+`serial_capture.ps1` / `stlink_debug.ps1` / `debug_session.ps1` 原样复制自
+`tools/windows-hardware-debug`（Apache-2.0），见 `scripts/README-vendored.md`。
+
+## 许可
+
+Apache-2.0。详见 `LICENSE`。
