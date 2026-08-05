@@ -85,6 +85,7 @@ Copy-Item config.example.psd1 profiles\myboard.config.psd1
 | reset.method | 复位方式（现支持 `stlink_hard_reset` / `none`） | stlink_hard_reset |
 | evidence_check | **证据门数组**（可选）：`serial_regex` 串口特征 / `register_read` ST-Link 读寄存器。全部通过该轮才算合格 pass | `@{ type='serial_regex'; expected='...'; fail='...' }` |
 | loop.stop_when | **成功标准**：`first_pass` / `consecutive_pass:N` / `iterations` | consecutive_pass:2 |
+| loop.max_consecutive_fail | **失败兜底**：连续非合格轮数达到即停止（judge fail / gate 失败 / error 都算）；`0`=禁用，缺省 `3` | 3 |
 
 `register_read` 证据门示例（点灯等硬件现象的客观验证）：
 ```powershell

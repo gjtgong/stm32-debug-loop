@@ -36,7 +36,7 @@ BOOT1/BOOT0 状态表、0x400 向量表偏移、`freq` 擦除坑、server 无持
 - 不修改 config 里的板级事实（向量表地址 / 串口 / loader / 正则）。
 - 不扩大授权范围：flash/erase/任意 `-CliArgs` 需用户显式批准。
 - 每个循环周期结束写一次状态快照到 `logs/handoff.md`。
-- 失败回到证据，不猜；连续 3 次失败停止并报告，不盲目重试。
+- 失败回到证据，不猜；连续 3 次失败停止并报告，不盲目重试（现由脚本强制：`loop.max_consecutive_fail` 缺省 3，`result.json` 的 `stop_reason` 会区分停止原因）。
 
 ## 5. 授权矩阵
 | 类别 | 动作 | 处理 |

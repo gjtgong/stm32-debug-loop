@@ -48,5 +48,6 @@
 
     loop = @{
         stop_when = 'consecutive_pass:2'   # first_pass | consecutive_pass:<N> | iterations
+        max_consecutive_fail = 3           # 连续失败自动停止阈值（judge fail / gate 失败 / error 都算）；0=禁用；缺省 3
     }
 }
