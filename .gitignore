@@ -1,0 +1,6 @@
+logs/*
+!logs/.gitkeep
+*.log
+*.raw
+*.pid
+*.stlink.txt

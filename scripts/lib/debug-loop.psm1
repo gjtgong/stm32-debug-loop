@@ -1,0 +1,285 @@
+# SPDX-License-Identifier: Apache-2.0
+Set-StrictMode -Version 2.0
+
+function Read-BoardConfig {
+    [CmdletBinding()]
+    param([Parameter(Mandatory=$true)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) { throw "Config not found: $Path" }
+    return (Import-PowerShellDataFile -LiteralPath $Path)
+}
+
+function Test-BoardConfig {
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param([Parameter(Mandatory=$true)][hashtable]$Config)
+    $errors = [System.Collections.Generic.List[string]]::new()
+    if (-not $Config.ContainsKey('target')) { $errors.Add('missing [target]') }
+    else {
+        if (-not $Config.target.ContainsKey('apid')) { $errors.Add('missing target.apid') }
+        if (-not $Config.target.ContainsKey('gdb_port')) { $errors.Add('missing target.gdb_port') }
+    }
+    if (-not $Config.ContainsKey('cube_programmer')) { $errors.Add('missing cube_programmer') }
+    if (-not $Config.ContainsKey('project')) { $errors.Add('missing [project]') }
+    else {
+        if (-not $Config.project.ContainsKey('elf')) { $errors.Add('missing project.elf') }
+        if (-not $Config.project.ContainsKey('vector_table_address')) { $errors.Add('missing project.vector_table_address') }
+    }
+    if (-not $Config.ContainsKey('serial')) { $errors.Add('missing [serial]') }
+    else {
+        if (-not $Config.serial.ContainsKey('console_port')) { $errors.Add('missing serial.console_port') }
+        if (-not $Config.serial.ContainsKey('baud')) { $errors.Add('missing serial.baud') }
+    }
+    if (-not $Config.ContainsKey('reset')) { $errors.Add('missing [reset]') }
+    else {
+        if (-not $Config.reset.ContainsKey('method')) { $errors.Add('missing reset.method') }
+    }
+    if (-not $Config.ContainsKey('judgment')) { $errors.Add('missing [judgment]') }
+    else {
+        if (-not $Config.judgment.ContainsKey('expected_regex')) { $errors.Add('missing judgment.expected_regex') }
+        if (-not $Config.judgment.ContainsKey('fail_regex')) { $errors.Add('missing judgment.fail_regex') }
+        if (-not $Config.judgment.ContainsKey('capture_sec')) { $errors.Add('missing judgment.capture_sec') }
+    }
+    # Emit as a single array so callers always see a stable [string[]] contract
+    # (even for a single error), regardless of pipeline enumeration.
+    Write-Output -NoEnumerate @($errors)
+}
+
+function Resolve-GdbServerExe {
+    [CmdletBinding()]
+    param([hashtable]$Config)
+    if ($Config.ContainsKey('gdb_server_exe') -and -not [string]::IsNullOrWhiteSpace([string]$Config.gdb_server_exe) -and (Test-Path -LiteralPath $Config.gdb_server_exe)) {
+        return $Config.gdb_server_exe
+    }
+    # PATH lookup works on Windows and Linux (pwsh) when the tool is on PATH.
+    $cmd = Get-Command 'ST-LINK_gdbserver' -ErrorAction SilentlyContinue
+    if ($null -ne $cmd -and $cmd.CommandType -eq 'Application' -and -not [string]::IsNullOrWhiteSpace($cmd.Source)) { return $cmd.Source }
+    # Windows fallback paths (unchanged)
+    foreach ($root in @('C:\ST', 'C:\Program Files\STMicroelectronics')) {
+        if (Test-Path -LiteralPath $root) {
+            $hit = Get-ChildItem -Path $root -Recurse -Filter 'ST-LINK_gdbserver.exe' -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+            if ($null -ne $hit) { return $hit.FullName }
+        }
+    }
+    # Linux fallback paths (native binary has no .exe suffix)
+    foreach ($root in @('/opt/ST', '/usr/local/bin', '/usr/bin')) {
+        if (Test-Path -LiteralPath $root) {
+            $hit = Get-ChildItem -Path $root -Recurse -Include 'ST-LINK_gdbserver', 'ST-LINK_gdbserver.exe' -ErrorAction SilentlyContinue |
+                Where-Object { -not $_.PSIsContainer } | Select-Object -First 1
+            if ($null -ne $hit) { return $hit.FullName }
+        }
+    }
+    throw 'ST-LINK_gdbserver not found. Set gdb_server_exe in config or install STM32CubeIDE.'
+}
+
+function Resolve-GdbExe {
+    [CmdletBinding()]
+    param([hashtable]$Config)
+    if ($Config.ContainsKey('gdb_exe') -and -not [string]::IsNullOrWhiteSpace([string]$Config.gdb_exe) -and (Test-Path -LiteralPath $Config.gdb_exe)) {
+        return $Config.gdb_exe
+    }
+    # PATH lookup works on Windows and Linux (pwsh) when the tool is on PATH.
+    $cmd = Get-Command 'arm-none-eabi-gdb' -ErrorAction SilentlyContinue
+    if ($null -ne $cmd -and $cmd.CommandType -eq 'Application' -and -not [string]::IsNullOrWhiteSpace($cmd.Source)) { return $cmd.Source }
+    # Windows fallback paths (unchanged)
+    $candidates = @(
+        'C:\Program Files (x86)\GNU Arm Embedded Toolchain\10 2021.10\bin\arm-none-eabi-gdb.exe',
+        'C:\Program Files\GNU Arm Embedded Toolchain\10 2021.10\bin\arm-none-eabi-gdb.exe'
+    )
+    foreach ($c in $candidates) {
+        if (Test-Path -LiteralPath $c) { return $c }
+    }
+    # Linux fallback paths
+    $linuxCandidates = @(
+        '/usr/bin/arm-none-eabi-gdb',
+        '/usr/local/bin/arm-none-eabi-gdb',
+        '/opt/gcc-arm-none-eabi/bin/arm-none-eabi-gdb',
+        '/opt/arm-gnu-toolchain/bin/arm-none-eabi-gdb'
+    )
+    foreach ($c in $linuxCandidates) {
+        if (Test-Path -LiteralPath $c) { return $c }
+    }
+    throw 'arm-none-eabi-gdb not found. Set gdb_exe in config.'
+}
+
+function New-GdbLoadScript {
+    [CmdletBinding()]
+    param(
+        [hashtable]$Config,
+        [Parameter(Mandatory=$true)][string]$TemplatePath,
+        [Parameter(Mandatory=$true)][string]$OutputPath,
+        [string]$SteadyState = '',
+        [object[]]$RegisterGates = @()
+    )
+    $template = Get-Content -Raw -LiteralPath $TemplatePath
+    # gdb's command-line parser treats backslashes as escape sequences, so a
+    # Windows path like C:\Users\... would be mangled to C:Users.... Normalize
+    # to forward slashes for the file "..." line.
+    $elf = $Config.project.elf -replace '\\', '/'
+
+    # Steady-state block: when set, halt the app at a symbol/address after it
+    # has reached the state we want to observe (deterministic register reads).
+    $steadyBlock = ''
+    if (-not [string]::IsNullOrWhiteSpace($SteadyState)) {
+        $steadyBlock = "break $SteadyState"
+    }
+    # Register reads via gdb at the steady-state halt: one x/<sz>x per gate.
+    $regReads = ''
+    if ($steadyBlock -and $RegisterGates.Count -gt 0) {
+        $lines = foreach ($g in $RegisterGates) {
+            if ($g.ContainsKey('type') -and $g.type -eq 'register_read' -and $g.ContainsKey('address')) {
+                $width = if ($g.ContainsKey('width')) { [int]$g.width } else { 32 }
+                $sz = switch ($width) { 8 { 'b' } 16 { 'h' } default { 'w' } }
+                # gdb examine: x/<size>x  (w=word, h=halfword, b=byte; trailing x = hex format)
+                "x/${sz}x $($g.address)"
+            }
+        }
+        $regReads = ($lines -join "`n")
+    }
+
+    $script = $template.
+        Replace('{{ELF}}', $elf).
+        Replace('{{PORT}}', [string]$Config.target.gdb_port).
+        Replace('{{VECTOR}}', $Config.project.vector_table_address).
+        Replace('{{STEADY_STATE_BLOCK}}', $steadyBlock).
+        Replace('{{REG_READS}}', $regReads)
+    # UTF-8 without BOM: Set-Content -Encoding UTF8 on Windows PowerShell 5.1
+    # prepends a BOM, which makes gdb -batch -x <script> fail on line 1.
+    [System.IO.File]::WriteAllText($OutputPath, $script)
+    return $OutputPath
+}
+
+function Invoke-GdbLoad {
+    [CmdletBinding()]
+    param(
+        [hashtable]$Config,
+        [Parameter(Mandatory=$true)][string]$ScriptPath,
+        [Parameter(Mandatory=$true)][string]$LogPath,
+        [int]$TimeoutSec = 60
+    )
+    $ErrorActionPreference = 'Continue'
+    $gdb = Resolve-GdbExe $Config
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = $gdb
+    $psi.Arguments = "-batch -x `"$ScriptPath`""
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $proc = [System.Diagnostics.Process]::new()
+    $proc.StartInfo = $psi
+    try {
+        [void]$proc.Start()
+        $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+        $stderrTask = $proc.StandardError.ReadToEndAsync()
+        if (-not $proc.WaitForExit($TimeoutSec * 1000)) {
+            $proc.Kill()
+            $proc.WaitForExit()
+        }
+        $text = $stdoutTask.Result + $stderrTask.Result
+    }
+    finally {
+        $proc.Dispose()
+    }
+    [System.IO.File]::WriteAllText($LogPath, $text)
+    return $text
+}
+
+function ConvertTo-HexValue {
+    [CmdletBinding()]
+    param([Parameter(Mandatory=$true)][object]$Val)
+    if ($Val -is [string]) {
+        $s = $Val.Trim()
+        if ($s -match '^0[xX]') { $s = $s.Substring(2) }
+        return [Convert]::ToInt64($s, 16)
+    }
+    return [long]$Val
+}
+
+function Get-Stm32ReadValue {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)][string]$Text,
+        [Parameter(Mandatory=$true)][string]$Address
+    )
+    # Parses STM32_Programmer_CLI "0x<addr> : <values>" lines. Returns the first
+    # value on the requested address only; $null if the address is absent.
+    $needle = $Address.ToLowerInvariant()
+    foreach ($line in ($Text -split "`r?`n")) {
+        if ($line -match '^\s*(0x[0-9A-Fa-f]+)\s*:\s*((?:(?:0x)?[0-9A-Fa-f]+[\s,]*)+)') {
+            if ($matches[1].ToLowerInvariant() -eq $needle) {
+                $values = @($matches[2] -split '[\s,]+' | Where-Object { $_ -ne '' })
+                if ($values.Count -gt 0) {
+                    return [Convert]::ToInt64(($values[0] -replace '^0x', ''), 16)
+                }
+            }
+        }
+    }
+    return $null
+}
+
+function Test-MaskGate {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)][object]$Value,
+        [Parameter(Mandatory=$true)][object]$Mask,
+        [Parameter(Mandatory=$true)][object]$Expect
+    )
+    $v = ConvertTo-HexValue $Value
+    $m = ConvertTo-HexValue $Mask
+    $e = ConvertTo-HexValue $Expect
+    return (($v -band $m) -eq $e)
+}
+
+function Test-RangeGate {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)][object]$Value,
+        [Parameter(Mandatory=$true)][object]$Min,
+        [Parameter(Mandatory=$true)][object]$Max
+    )
+    $v = ConvertTo-HexValue $Value
+    $lo = ConvertTo-HexValue $Min
+    $hi = ConvertTo-HexValue $Max
+    return ($v -ge $lo -and $v -le $hi)
+}
+
+function Test-FileCheckGate {
+    [CmdletBinding()]
+    param([Parameter(Mandatory=$true)][hashtable]$Gate)
+    # Host-side evidence gate (no target): file must exist; min_size and sha256
+    # are optional additional checks. Returns [ordered]@{ pass; detail }.
+    $result = [ordered]@{ pass = $false; detail = '' }
+    if (-not $Gate.ContainsKey('path')) {
+        $result.detail = 'file_check missing required key: path'
+        return $result
+    }
+    $path = [string]$Gate.path
+    if (-not (Test-Path -LiteralPath $path)) {
+        $result.detail = "file not found: $path"
+        return $result
+    }
+    $item = Get-Item -LiteralPath $path
+    if ($item -is [System.IO.DirectoryInfo]) {
+        $result.detail = "path is not a file: $path"
+        return $result
+    }
+    if ($Gate.ContainsKey('min_size') -and [long]$Gate.min_size -gt 0) {
+        if ($item.Length -lt [long]$Gate.min_size) {
+            $result.detail = "size $($item.Length) < min_size $($Gate.min_size)"
+            return $result
+        }
+    }
+    if ($Gate.ContainsKey('sha256') -and -not [string]::IsNullOrWhiteSpace([string]$Gate.sha256)) {
+        $expected = ([string]$Gate.sha256).Trim().ToLowerInvariant()
+        $actual = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actual -ne $expected) {
+            $result.detail = "sha256 mismatch (got $actual)"
+            return $result
+        }
+    }
+    $result.pass = $true
+    $result.detail = 'ok'
+    return $result
+}
+
+Export-ModuleMember -Function Read-BoardConfig, Test-BoardConfig, Resolve-GdbServerExe, Resolve-GdbExe, New-GdbLoadScript, Invoke-GdbLoad, ConvertTo-HexValue, Get-Stm32ReadValue, Test-MaskGate, Test-RangeGate, Test-FileCheckGate
