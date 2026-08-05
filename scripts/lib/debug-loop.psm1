@@ -116,14 +116,19 @@ function Invoke-GdbLoad {
     $psi.RedirectStandardError = $true
     $proc = [System.Diagnostics.Process]::new()
     $proc.StartInfo = $psi
-    [void]$proc.Start()
-    $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
-    $stderrTask = $proc.StandardError.ReadToEndAsync()
-    if (-not $proc.WaitForExit($TimeoutSec * 1000)) {
-        $proc.Kill()
-        $proc.WaitForExit()
+    try {
+        [void]$proc.Start()
+        $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+        $stderrTask = $proc.StandardError.ReadToEndAsync()
+        if (-not $proc.WaitForExit($TimeoutSec * 1000)) {
+            $proc.Kill()
+            $proc.WaitForExit()
+        }
+        $text = $stdoutTask.Result + $stderrTask.Result
     }
-    $text = $stdoutTask.Result + $stderrTask.Result
+    finally {
+        $proc.Dispose()
+    }
     [System.IO.File]::WriteAllText($LogPath, $text)
     return $text
 }

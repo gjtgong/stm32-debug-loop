@@ -65,6 +65,7 @@ while ([DateTime]::UtcNow -lt $deadline) {
         if ($content -match 'No device found on target') {
             Write-Output "GDBSERVER_FAILED pid=$($proc.Id) log=$LogFile"
             Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $StateFile -Force -ErrorAction SilentlyContinue
             exit 1
         }
     }
@@ -73,6 +74,7 @@ while ([DateTime]::UtcNow -lt $deadline) {
 if (-not $ready) {
     Write-Output "GDBSERVER_TIMEOUT pid=$($proc.Id) log=$LogFile"
     Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $StateFile -Force -ErrorAction SilentlyContinue
     exit 1
 }
 Write-Output "GDBSERVER_READY pid=$($proc.Id) log=$LogFile"
