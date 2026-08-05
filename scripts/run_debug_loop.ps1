@@ -53,6 +53,16 @@ if ($cfg.ContainsKey('loop') -and $cfg.loop.ContainsKey('stop_when')) {
     else { throw "Unsupported loop.stop_when: '$stopWhen'" }
 }
 
+# Failure backstop: stop after N consecutive non-qualified rounds (SOP iron rule,
+# enforced in code, independent of stop_when). 0 = disabled. Default 3.
+$maxConsecutiveFail = 3
+if ($cfg.ContainsKey('loop') -and $cfg.loop.ContainsKey('max_consecutive_fail')) {
+    $maxConsecutiveFail = [int]$cfg.loop.max_consecutive_fail
+    if ($maxConsecutiveFail -lt 0) {
+        throw "loop.max_consecutive_fail must be >= 0 (0 = disabled): '$($cfg.loop.max_consecutive_fail)'"
+    }
+}
+
 # Preflight: verify host/target prerequisites before touching the loop (non-DryRun)
 if (-not $DryRun) {
     & (Join-Path $PSScriptRoot 'preflight.ps1') -Config $Config -ConsolePort $ConsolePort -Baud $Baud
@@ -71,8 +81,8 @@ $registerGates = @($evidenceCheck | Where-Object { $_ -is [hashtable] -and $_.Co
 $useSteadyState = (-not [string]::IsNullOrWhiteSpace($steadyState)) -and ($registerGates.Count -gt 0)
 
 $rounds = @()
-$consecutiveQualified = 0
 $earlySuccess = $false
+$stopReason = 'iterations_completed'   # default; overridden on early success or fail backstop
 
 for ($i = 1; $i -le $Iterations; $i++) {
     $iterDir = Join-Path $OutputDir ("iteration-{0}" -f $i)
@@ -112,6 +122,7 @@ for ($i = 1; $i -le $Iterations; $i++) {
     $iterErrorMsg = $null
     $reset = 'none'
     $resetExit = 0
+    $serialRawMeta = $null
     $serverState = ''
     $round = $null
     try {
@@ -181,6 +192,7 @@ for ($i = 1; $i -le $Iterations; $i++) {
                     $bytes = [IO.File]::ReadAllBytes($rawFile)
                     $text = [Text.Encoding]::UTF8.GetString($bytes)
                     [IO.File]::WriteAllText((Join-Path $iterDir 'serial.txt'), $text)
+                    $serialRawMeta = Get-SerialEvidenceMeta $rawFile
                     $expected = $cfg.judgment.expected_regex
                     $fail = $cfg.judgment.fail_regex
                     if ($expected -and $text -notmatch $expected) { $judge.status='fail'; $judge.reason="expected '$expected' not matched" }
@@ -317,6 +329,8 @@ for ($i = 1; $i -le $Iterations; $i++) {
                 qualified = $qualified
                 reset     = $reset
                 reset_exit = $resetExit
+                serial_raw_sha256 = if ($null -ne $serialRawMeta) { $serialRawMeta.sha256 } else { $null }
+                serial_raw_size   = if ($null -ne $serialRawMeta) { $serialRawMeta.size } else { 0 }
                 evidence  = $iterDir
                 status    = $round.status
             }
@@ -363,11 +377,18 @@ for ($i = 1; $i -le $Iterations; $i++) {
 
     # 10) record round + success criterion (always runs after try/finally)
     if ($null -ne $round) { $rounds += $round }
-    $consecutiveQualified = if ($round -and $round.qualified) { $consecutiveQualified + 1 } else { 0 }
+    $consecutiveQualified = Get-TrailingConsecutiveCount $rounds $true
+    $consecutiveFailed = Get-TrailingConsecutiveCount $rounds $false
     $taskHit = $false
     if ($stopWhenKind -eq 'first_pass') { $taskHit = [bool]$round.qualified }
     elseif ($stopWhenKind -eq 'consecutive_pass') { $taskHit = ($consecutiveQualified -ge $stopWhenN) }
-    if ($taskHit) { $earlySuccess = $true; break }
+    if ($taskHit) { $earlySuccess = $true; $stopReason = 'success'; break }
+    # SOP iron rule, now enforced in code: stop after N consecutive non-qualified rounds.
+    if ($maxConsecutiveFail -gt 0 -and $consecutiveFailed -ge $maxConsecutiveFail) {
+        Write-Output "STOP consecutive_fail=$consecutiveFailed reached (max_consecutive_fail=$maxConsecutiveFail)"
+        $stopReason = "max_consecutive_fail:$maxConsecutiveFail"
+        break
+    }
 }
 
 # final task status: early success wins; 'iterations' mode succeeds on a qualified last round
@@ -383,6 +404,7 @@ if (-not $DryRun) {
         tool            = 'stm32-debug-loop'
         task_status     = $taskStatus
         criterion       = $stopWhen
+        stop_reason     = $stopReason
         iterations_run  = $rounds.Count
         rounds          = $rounds
     }
