@@ -13,7 +13,7 @@
     external_loader = 'C:\Users\17764\Desktop\xmm\Software_Package\External_Loader\MX25UM25645G_ATK-CNN647B\Binary\MX25UM25645G_ATK-CNN647B_ExtMemLoader.stldr'
 
     serial = @{
-        console_port = 'COM8'                    # CH340 USB-serial
+        console_port = 'COM11'                   # CH340 USB-serial（重插后端口可能变化）
         baud         = 115200
     }
 
