@@ -51,6 +51,16 @@ serial.txt / serial.json / iteration.json / reset.log。`serial.raw` 是不可�
 `serial_capture.ps1` / `stlink_debug.ps1` / `debug_session.ps1` 原样复制自
 `tools/windows-hardware-debug`（Apache-2.0），见 `scripts/README-vendored.md`。
 
+## 反馈与贡献
+
+**发现 bug？有问题？想提改进？非常欢迎！**
+
+- 提 **Issue**（bug / 疑问 / 功能建议）：<https://github.com/gjtgong/stm32-debug-loop/issues>
+- 直接发 **Pull Request**：fork 后提交改进
+- 其他板子的使用经验、踩坑记录、文档补充，都欢迎反馈
+
+有 bug 请指出，我们一起把它修好、做得更好。
+
 ## 许可
 
 [Apache-2.0](LICENSE)。
