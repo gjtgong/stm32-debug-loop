@@ -97,27 +97,35 @@ else {
         }
     }
 
-    # 4) COM port (hard fail if configured but absent; WARN if none configured)
-    $effectivePort = if ($ConsolePort) { $ConsolePort } else { [string]$cfg.serial.console_port }
-    if ([string]::IsNullOrWhiteSpace($effectivePort)) {
-        Write-Preflight 'com' 'WARN' 'no console port configured'
+    # 4) COM port (hard fail if configured but absent; WARN if none configured;
+    #    WARN when config is unparseable so check 1's FAIL stays decisive)
+    if ($null -eq $cfg) {
+        Write-Preflight 'com' 'WARN' 'config unparseable'
     }
     else {
-        $ports = @([System.IO.Ports.SerialPort]::GetPortNames())
-        if ($ports -contains $effectivePort) {
-            Write-Preflight 'com' 'PASS' "port $effectivePort present"
+        $effectivePort = if ($ConsolePort) { $ConsolePort } else { [string]$cfg.serial.console_port }
+        if ([string]::IsNullOrWhiteSpace($effectivePort)) {
+            Write-Preflight 'com' 'WARN' 'no console port configured'
         }
         else {
-            Write-Preflight 'com' 'FAIL' "port $effectivePort not found (available: $($ports -join ','))"
-            $hardFail = $true
+            $ports = @([System.IO.Ports.SerialPort]::GetPortNames())
+            if ($ports -contains $effectivePort) {
+                Write-Preflight 'com' 'PASS' "port $effectivePort present"
+            }
+            else {
+                Write-Preflight 'com' 'FAIL' "port $effectivePort not found (available: $($ports -join ','))"
+                $hardFail = $true
+            }
         }
     }
 
-    # 5) target connect probe (HOTPLUG connect + read)
+    # 5) target connect probe. Use -Action Registers: it reads the SCB fault
+    #    block at 0xE000ED28, always mapped/readable while the debug port is
+    #    attached (0x20000000 is not a readable SRAM base on STM32N647).
     try {
-        $connectOut = & (Join-Path $PSScriptRoot 'stlink_debug.ps1') -Action ReadMemory -Address 0x20000000 -Count 1 2>&1
+        $connectOut = & (Join-Path $PSScriptRoot 'stlink_debug.ps1') -Action Registers 2>&1
         if ($LASTEXITCODE -eq 0) {
-            Write-Preflight 'connect' 'PASS' 'target responded to connect+read'
+            Write-Preflight 'connect' 'PASS' 'target responded to connect+SCB registers read'
         }
         else {
             $txt = $connectOut -join "`n"

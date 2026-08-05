@@ -26,4 +26,15 @@ $out2Text = $out2 -join "`n"
 Assert-Contains $out2Text 'PREFLIGHT elf FAIL' 'elf check fail on missing ELF'
 Assert-Contains $out2Text 'PREFLIGHT_FAIL' 'preflight fail marker'
 Remove-Item -LiteralPath $tmpCfg -Force
+
+# broken (unparseable) config -> clean failure path, no crash in the checks after config
+$badCfg = Join-Path $PSScriptRoot 'tmp-preflight-broken.psd1'
+'this is not a psd1 {' | Set-Content -LiteralPath $badCfg -Encoding ASCII
+$out3 = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot '..\preflight.ps1') `
+    -Config $badCfg -DryRun
+$out3Text = $out3 -join "`n"
+Assert-Contains $out3Text 'PREFLIGHT config FAIL' 'broken config reports config fail'
+Assert-Contains $out3Text 'PREFLIGHT_FAIL' 'broken config preflight fail marker'
+Assert-True ($out3Text -notmatch 'PropertyNotFoundException') 'no strict-mode crash on broken config'
+Remove-Item -LiteralPath $badCfg -Force
 Complete-Test 'TEST-PREFLIGHT'
