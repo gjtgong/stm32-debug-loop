@@ -1,0 +1,138 @@
+# stm32-debug-loop 使用说明
+
+通用 STM32 自主调试循环工具：**检查 BOOT → 编译 → GDB server → load/run → 串口正则判定 → 复位 → 循环**，每阶段收集可核验证据。Apache-2.0。
+
+## 一、快速开始
+
+### 1. 准备（物理侧）
+- 板子切到**下载模式**（BOOT1=1/BOOT0=0；以板子 SOP 为准）。
+- ST-Link SWD 接好。
+- 串口 console 接好（CH340 之类），**记下当前 COM 号**——COM 口不固定，重插会变。
+
+### 2. 准备（工具侧）
+- STM32CubeIDE（内含 ST-LINK_gdbserver.exe 与 STM32_Programmer_CLI）。
+- GNU Arm Embedded Toolchain（arm-none-eabi-gdb）。
+- 本工具目录完整可用；Windows PowerShell 5.1+ 或 7。
+
+### 3. 跑起来
+
+```powershell
+cd <stm32-debug-loop 目录>
+
+# 3a. Dry-run：不碰硬件，校验命令生成
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run_debug_loop.ps1 `
+  -Config profiles\atk-cnn647b.config.psd1 -Iterations 2 -DryRun
+
+# 3b. 真机跑 3 轮（-ConsolePort 每次传当前 COM 口）
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run_debug_loop.ps1 `
+  -Config profiles\atk-cnn647b.config.psd1 -Iterations 3 -ConsolePort COM11
+```
+
+### 4. 看结果
+
+每轮证据在 `logs\iteration-<n>\`：
+
+| 文件 | 说明 |
+|---|---|
+| iteration.json | 本轮判定：build / load / judge / reset / status |
+| gdb-load.log | load 结果（`Breakpoint 1, main` = 加载+启动成功） |
+| gdb-server.log | 必须含 `ST-LINK device initialization OK` |
+| serial.raw / serial.txt | 串口原始字节（不可改写）/ 解码文本 |
+| reset.log | 复位命令输出 |
+
+`iteration.json` 的 `status`：`pass`（正则判定通过）/ `fail` / `error`（本轮异常）。
+
+---
+
+## 二、换一块板子怎么用
+
+工具本身与板子无关，**板子差异全在 config（.psd1）文件**。换板 = 新建一个 profile。
+
+### 步骤
+
+**1. 复制模板**
+
+```powershell
+Copy-Item config.example.psd1 profiles\myboard.config.psd1
+```
+
+> ⚠️ 保存为 **UTF-8 with BOM**（PS 5.1 的 `Import-PowerShellDataFile` 解析非 ASCII 需要；否则中文 `expected_regex` 变乱码、静默不匹配）。VS Code 默认无 BOM，需"另存为 UTF-8 with BOM"。
+
+**2. 逐项填板子事实**
+
+| 字段 | 填什么 | 示例 |
+|---|---|---|
+| target.device / core | 型号（仅作标识） | STM32N647 / cortex-m55 |
+| target.apid | 多核板的访问端口 ID（GDB server `-m`） | 1 |
+| target.gdb_port | GDB 端口 | 61234 |
+| target.serial | ST-Link SN（单探头可留空） | 52FF65067180544931500287 |
+| cube_programmer | STM32_Programmer_CLI 所在目录（server `-cp`） | C:\ST\...\tools\bin |
+| gdb_server_exe / gdb_exe | 留空自动搜（C:\ST / GNU 工具链默认路径） | |
+| external_loader | **仅烧外部 NOR flash 才填**；SRAM Debug 构建留空 | C:\...\*.stldr |
+| serial.console_port | **兜底值**；COM 口不固定，运行时用 `-ConsolePort` 传当前端口 | 留空即可 |
+| serial.baud | 串口波特率 | 115200 |
+| project.elf | app 的 ELF 路径 | C:\...\app.elf |
+| project.vector_table_address | **`.isr_vector` 的实际 LMA**（见下） | 0x34000400 |
+| project.build_cmd | 可选：headless 编译命令；留空 = 不编译 | |
+| judgment.expected_regex | app 会打印的**特征字符串**（命中=通过） | '请输入数据\|回车键结束' |
+| judgment.fail_regex | 出现即失败的模式 | 'HardFault\|ASSERT' |
+| judgment.capture_sec | 串口采集秒数 | 15 |
+| reset.method | 复位方式（现支持 `stlink_hard_reset` / `none`） | stlink_hard_reset |
+
+**3. 怎么确定 `vector_table_address`（最重要）**
+
+```bash
+# readelf 看 .isr_vector 节的地址（就是向量表 LMA）
+arm-none-eabi-readelf -S app.elf | grep -i isr_vector
+```
+
+- 普通 STM32（内部 flash 启动）通常 `0x08000000`。
+- STM32N6 Debug 构建在内部 SRAM：段基址 0x34000000，向量表在 **0x34000400**（0x400 偏移）。
+- 不确定就先用 `gdb load` 跑一次，输出里的 `.isr_vector ... lma` 就是它。
+- 填错会把 SP/PC 设成 0 → CPU LOCKUP（见排障）。
+
+**4. 校验 + Dry-run + 真机**
+
+```powershell
+# 校验 config 解析与字段
+powershell -NoProfile -Command "Import-Module 'scripts\lib\debug-loop.psm1' -Force; $c=Read-BoardConfig 'profiles\myboard.config.psd1'; (Test-BoardConfig $c).Count"
+
+# Dry-run（不碰硬件）
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run_debug_loop.ps1 -Config profiles\myboard.config.psd1 -Iterations 2 -DryRun
+
+# 真机（COM 口填当前值）
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run_debug_loop.ps1 -Config profiles\myboard.config.psd1 -Iterations 3 -ConsolePort COMx
+```
+
+---
+
+## 三、AI 自主运行（Claude / Codex）
+
+对 AI 说一句话即可：
+
+```
+用 stm32-debug-loop 自主调试 <板子>：板子在下载模式，串口是 COMxx，跑 N 轮，直到日志通过。
+```
+
+AI 会遵守 `docs/ai-agent-sop.zh-CN.md`：证据即状态、运行前向使用者确认 COM 口（`-ConsolePort`）、上下文压缩前写 `logs/handoff.md` 状态快照、板级事实不靠记忆、连续 3 次失败停止报告。
+
+---
+
+## 四、排障
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| server 起不来 / `No device found on target` | 板子在运行模式（TrustZone 锁）或 ST-Link 被占 | 拨回 BOOT1=1/BOOT0=0；关掉占用 ST-Link 的程序 |
+| gdb `load` 后 `Remote communication error` / 目标断开 | 向量表地址不对，SP/PC 被设 0 → LOCKUP | 核对 `vector_table_address` |
+| 串口 `对端口 COMx 访问被拒绝` | 端口被别的程序占用 | 关串口终端；确认端口号 |
+| 判定一直 fail（空 serial.raw） | COM 口不对 / 波特率错 / app 不打印 | `-ConsolePort` 传对端口；核对 `expected_regex` |
+| 中文 expected_regex 匹配不上 | config 不是 UTF-8 with BOM | 另存为 UTF-8 with BOM |
+| gdb `Undefined command: ""` | .gdb 脚本带 BOM（本工具已避免） | 用工具生成，不要手改脚本 |
+
+---
+
+## 五、安全边界
+
+- 只做**调试循环**：load 到 RAM、串口采集、复位。
+- **不**烧外部 flash、不擦除、不改 Option Byte / 安全状态（量产镜像烧录请用带 loader 的 STM32CubeProgrammer）。
+- 复位等目标控制动作按 config 声明的方法执行；任意 CLI 参数需显式授权。

@@ -3,6 +3,8 @@
 通用 STM32 自主调试循环工具（Apache-2.0）。任何 ST-Link + GDB server 的 STM32 板都能跑通：
 **检查 BOOT → 编译 → GDB server → gdb load/run → 串口正则判定 → 复位 → 循环**，每阶段收集可核验证据。
 
+> 完整使用说明与换板子指南见 [docs/usage-guide.zh-CN.md](docs/usage-guide.zh-CN.md)。
+
 ## 快速开始
 
 ```powershell
@@ -16,8 +18,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/tests/test-loop.ps1
 # 3. Dry-run（不碰硬件，检查命令生成）
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run_debug_loop.ps1 -Config profiles/atk-cnn647b.config.psd1 -Iterations 2 -DryRun
 
-# 4. 真机跑 3 轮（板子需在下载模式 BOOT1=1/BOOT0=0，串口已接）
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run_debug_loop.ps1 -Config profiles/atk-cnn647b.config.psd1 -Iterations 3
+# 4. 真机跑 3 轮（板子需在下载模式 BOOT1=1/BOOT0=0；-ConsolePort 传当前 COM 口，COM 口不固定）
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run_debug_loop.ps1 -Config profiles/atk-cnn647b.config.psd1 -Iterations 3 -ConsolePort COM11
 ```
 
 ## 适配你自己的 STM32 板
