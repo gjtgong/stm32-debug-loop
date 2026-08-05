@@ -282,4 +282,33 @@ function Test-FileCheckGate {
     return $result
 }
 
-Export-ModuleMember -Function Read-BoardConfig, Test-BoardConfig, Resolve-GdbServerExe, Resolve-GdbExe, New-GdbLoadScript, Invoke-GdbLoad, ConvertTo-HexValue, Get-Stm32ReadValue, Test-MaskGate, Test-RangeGate, Test-FileCheckGate
+function Get-TrailingConsecutiveCount {
+    [CmdletBinding()]
+    param(
+        [object[]]$Rounds,
+        [Parameter(Mandatory=$true)][bool]$Qualified
+    )
+    # Trailing rounds in $Rounds whose .qualified equals $Qualified.
+    # $Qualified=$true counts consecutive passes (success criterion),
+    # $false counts consecutive fails (SOP backstop). Empty list -> 0.
+    if ($null -eq $Rounds) { return 0 }
+    $count = 0
+    for ($i = $Rounds.Count - 1; $i -ge 0; $i--) {
+        if ([bool]$Rounds[$i].qualified -eq $Qualified) { $count++ }
+        else { break }
+    }
+    return $count
+}
+
+function Get-SerialEvidenceMeta {
+    [CmdletBinding()]
+    param([Parameter(Mandatory=$true)][string]$RawPath)
+    # Returns [ordered]@{ sha256; size } for a captured serial.raw so iteration.json
+    # can record a fingerprint that makes later tampering detectable. $null if missing.
+    if (-not (Test-Path -LiteralPath $RawPath)) { return $null }
+    $hash = (Get-FileHash -LiteralPath $RawPath -Algorithm SHA256).Hash
+    $size = (Get-Item -LiteralPath $RawPath).Length
+    return [ordered]@{ sha256 = $hash; size = $size }
+}
+
+Export-ModuleMember -Function Read-BoardConfig, Test-BoardConfig, Resolve-GdbServerExe, Resolve-GdbExe, New-GdbLoadScript, Invoke-GdbLoad, ConvertTo-HexValue, Get-Stm32ReadValue, Test-MaskGate, Test-RangeGate, Test-FileCheckGate, Get-TrailingConsecutiveCount, Get-SerialEvidenceMeta
