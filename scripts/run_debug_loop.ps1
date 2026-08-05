@@ -27,33 +27,6 @@ param(
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 
-function ConvertTo-HexValue([object]$Val) {
-    if ($null -eq $Val) { return [long]0 }
-    if ($Val -is [string]) {
-        $s = $Val.Trim()
-        if ($s -match '^0[xX]') { $s = $s.Substring(2) }
-        return [Convert]::ToInt64($s, 16)
-    }
-    return [long]$Val
-}
-
-function Get-Stm32ReadValue([string]$Text, [string]$Address) {
-    $needle = $Address.ToLowerInvariant()
-    $firstValue = $null
-    foreach ($line in ($Text -split "`r?`n")) {
-        if ($line -match '^\s*(0x[0-9A-Fa-f]+)\s*:\s*((?:(?:0x)?[0-9A-Fa-f]+[\s,]*)+)') {
-            $addr = $matches[1].ToLowerInvariant()
-            $values = @($matches[2] -split '[\s,]+' | Where-Object { $_ -ne '' })
-            if ($values.Count -gt 0) {
-                $val = [Convert]::ToInt64(($values[0] -replace '^0x', ''), 16)
-                if ($null -eq $firstValue) { $firstValue = $val }
-                if ($addr -eq $needle) { return $val }
-            }
-        }
-    }
-    return $firstValue
-}
-
 Import-Module (Join-Path $PSScriptRoot 'lib\debug-loop.psm1') -Force
 $cfg = Read-BoardConfig $Config
 $errors = Test-BoardConfig $cfg
@@ -74,6 +47,7 @@ if ($cfg.ContainsKey('loop') -and $cfg.loop.ContainsKey('stop_when')) {
     elseif ($stopWhen -match '^consecutive_pass:(\d+)$') {
         $stopWhenKind = 'consecutive_pass'
         $stopWhenN = [int]$Matches[1]
+        if ($stopWhenN -lt 1) { throw "loop.stop_when 'consecutive_pass:N' requires N >= 1" }
     }
     elseif ($stopWhen -eq 'iterations') { $stopWhenKind = 'iterations' }
     else { throw "Unsupported loop.stop_when: '$stopWhen'" }
@@ -120,6 +94,7 @@ for ($i = 1; $i -le $Iterations; $i++) {
     $serialJob = $null
     $iterErrorMsg = $null
     $reset = 'none'
+    $resetExit = 0
     $serverState = ''
     $round = $null
     try {
@@ -194,26 +169,16 @@ for ($i = 1; $i -le $Iterations; $i++) {
                 }
             }
 
-            # 7) reset
-            switch ($ResetMethod) {
-                'stlink_hard_reset' {
-                    & (Join-Path $PSScriptRoot 'stlink_debug.ps1') -Action Reset -ResetType 2 -AllowTargetControl `
-                        -OutputLog (Join-Path $iterDir 'reset.log') | Out-Null
-                    $reset = 'stlink_hard_reset'
-                }
-                'none' { $reset = 'none' }
-                default { $reset = "unsupported:$ResetMethod" }
-            }
-
-            # 8) stop server (ST-Link must be free before register_read gates)
+            # 7) stop server (ST-Link must be free before register_read gates)
             & (Join-Path $PSScriptRoot 'gdb_server.ps1') -Config $Config -Action Stop -StateFile $serverState | Out-Null
             $serverStarted = $false
 
-            # 9) evidence gates: a round is qualified only if judge=pass AND all gates pass
+            # 8) evidence gates: a round is qualified only if judge=pass AND all gates pass.
+            #    register_read reads the target in its post-run (pre-reset) state.
             $gates = @()
             $gatesAllPass = $true
             $serialTxtPath = Join-Path $iterDir 'serial.txt'
-            $serialText = if (Test-Path -LiteralPath $serialTxtPath) { Get-Content -Raw -LiteralPath $serialTxtPath } else { $null }
+            $serialText = if (Test-Path -LiteralPath $serialTxtPath) { Get-Content -Raw -Encoding UTF8 -LiteralPath $serialTxtPath } else { $null }
             foreach ($gate in $evidenceCheck) {
                 $label = if ($gate.ContainsKey('label')) { [string]$gate.label } else { [string]$gate.type }
                 $g = [ordered]@{ type = $gate.type; label = $label; pass = $false; detail = '' }
@@ -226,31 +191,41 @@ for ($i = 1; $i -le $Iterations; $i++) {
                     else { $g.pass = $true; $g.detail = 'matched' }
                 }
                 elseif ($gate.type -eq 'register_read') {
-                    try {
-                        $addr = [string]$gate.address
-                        $width = if ($gate.ContainsKey('width')) { [int]$gate.width } else { 32 }
-                        $mask = ConvertTo-HexValue $(if ($gate.ContainsKey('mask')) { $gate.mask } else { 0 })
-                        $expect = ConvertTo-HexValue $(if ($gate.ContainsKey('expect')) { $gate.expect } else { 0 })
-                        $evLog = Join-Path $iterDir ("evidence-{0}.log" -f $label)
-                        $rrOut = & (Join-Path $PSScriptRoot 'stlink_debug.ps1') -Action ReadMemory -Address $addr -Count 1 -Width $width -OutputLog $evLog 2>&1
-                        $rrText = $rrOut -join "`n"
-                        $value = Get-Stm32ReadValue $rrText $addr
-                        if ($null -eq $value) {
-                            $g.detail = "no value parsed from ST-Link output: $rrText"
-                        }
-                        else {
-                            $masked = $value -band $mask
-                            if ($masked -eq $expect) {
-                                $g.pass = $true
-                                $g.detail = ('0x{0:X} & 0x{1:X} = 0x{2:X} == 0x{3:X}' -f $value, $mask, $masked, $expect)
+                    # address / mask / expect are required; a missing one fails the gate
+                    $missing = @()
+                    foreach ($req in @('address', 'mask', 'expect')) {
+                        if (-not $gate.ContainsKey($req)) { $missing += $req }
+                    }
+                    if ($missing.Count -gt 0) {
+                        $g.detail = "register_read missing required key(s): $($missing -join ',')"
+                    }
+                    else {
+                        try {
+                            $addr = [string]$gate.address
+                            $width = if ($gate.ContainsKey('width')) { [int]$gate.width } else { 32 }
+                            $mask = ConvertTo-HexValue $gate.mask
+                            $expect = ConvertTo-HexValue $gate.expect
+                            $evLog = Join-Path $iterDir ("evidence-{0}.log" -f $label)
+                            $rrOut = & (Join-Path $PSScriptRoot 'stlink_debug.ps1') -Action ReadMemory -Address $addr -Count 1 -Width $width -OutputLog $evLog 2>&1
+                            $rrText = $rrOut -join "`n"
+                            $value = Get-Stm32ReadValue $rrText $addr
+                            if ($null -eq $value) {
+                                $g.detail = "address '$addr' not found in ST-Link output"
                             }
                             else {
-                                $g.detail = ('0x{0:X} & 0x{1:X} = 0x{2:X} != 0x{3:X}' -f $value, $mask, $masked, $expect)
+                                $masked = $value -band $mask
+                                if (Test-MaskGate -Value $value -Mask $mask -Expect $expect) {
+                                    $g.pass = $true
+                                    $g.detail = ('0x{0:X} & 0x{1:X} = 0x{2:X} == 0x{3:X}' -f $value, $mask, $masked, $expect)
+                                }
+                                else {
+                                    $g.detail = ('0x{0:X} & 0x{1:X} = 0x{2:X} != 0x{3:X}' -f $value, $mask, $masked, $expect)
+                                }
                             }
                         }
-                    }
-                    catch {
-                        $g.detail = "register_read failed: $($_.Exception.Message)"
+                        catch {
+                            $g.detail = "register_read failed: $($_.Exception.Message)"
+                        }
                     }
                 }
                 else {
@@ -259,6 +234,19 @@ for ($i = 1; $i -le $Iterations; $i++) {
                 $gates += $g
                 if (-not $g.pass) { $gatesAllPass = $false }
             }
+
+            # 9) reset (prepare next round; the target state was already captured above)
+            switch ($ResetMethod) {
+                'stlink_hard_reset' {
+                    & (Join-Path $PSScriptRoot 'stlink_debug.ps1') -Action Reset -ResetType 2 -AllowTargetControl `
+                        -OutputLog (Join-Path $iterDir 'reset.log') | Out-Null
+                    $resetExit = $LASTEXITCODE
+                    $reset = if ($resetExit -ne 0) { "stlink_hard_reset(exit=$resetExit)" } else { 'stlink_hard_reset' }
+                }
+                'none' { $reset = 'none' }
+                default { $reset = "unsupported:$ResetMethod" }
+            }
+
             $qualified = ($judge.status -eq 'pass') -and $gatesAllPass
             $round = [ordered]@{
                 iteration    = $i
@@ -276,6 +264,7 @@ for ($i = 1; $i -le $Iterations; $i++) {
                 gates     = $gates
                 qualified = $qualified
                 reset     = $reset
+                reset_exit = $resetExit
                 evidence  = $iterDir
                 status    = $round.status
             }
@@ -304,6 +293,7 @@ for ($i = 1; $i -le $Iterations; $i++) {
                 judge     = @{ status = 'error'; reason = $errReason }
                 qualified = $false
                 reset     = $reset
+                reset_exit = $resetExit
                 evidence  = $iterDir
                 status    = 'error'
             }

@@ -133,4 +133,50 @@ function Invoke-GdbLoad {
     return $text
 }
 
-Export-ModuleMember -Function Read-BoardConfig, Test-BoardConfig, Resolve-GdbServerExe, Resolve-GdbExe, New-GdbLoadScript, Invoke-GdbLoad
+function ConvertTo-HexValue {
+    [CmdletBinding()]
+    param([Parameter(Mandatory=$true)][object]$Val)
+    if ($Val -is [string]) {
+        $s = $Val.Trim()
+        if ($s -match '^0[xX]') { $s = $s.Substring(2) }
+        return [Convert]::ToInt64($s, 16)
+    }
+    return [long]$Val
+}
+
+function Get-Stm32ReadValue {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)][string]$Text,
+        [Parameter(Mandatory=$true)][string]$Address
+    )
+    # Parses STM32_Programmer_CLI "0x<addr> : <values>" lines. Returns the first
+    # value on the requested address only; $null if the address is absent.
+    $needle = $Address.ToLowerInvariant()
+    foreach ($line in ($Text -split "`r?`n")) {
+        if ($line -match '^\s*(0x[0-9A-Fa-f]+)\s*:\s*((?:(?:0x)?[0-9A-Fa-f]+[\s,]*)+)') {
+            if ($matches[1].ToLowerInvariant() -eq $needle) {
+                $values = @($matches[2] -split '[\s,]+' | Where-Object { $_ -ne '' })
+                if ($values.Count -gt 0) {
+                    return [Convert]::ToInt64(($values[0] -replace '^0x', ''), 16)
+                }
+            }
+        }
+    }
+    return $null
+}
+
+function Test-MaskGate {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)][object]$Value,
+        [Parameter(Mandatory=$true)][object]$Mask,
+        [Parameter(Mandatory=$true)][object]$Expect
+    )
+    $v = ConvertTo-HexValue $Value
+    $m = ConvertTo-HexValue $Mask
+    $e = ConvertTo-HexValue $Expect
+    return (($v -band $m) -eq $e)
+}
+
+Export-ModuleMember -Function Read-BoardConfig, Test-BoardConfig, Resolve-GdbServerExe, Resolve-GdbExe, New-GdbLoadScript, Invoke-GdbLoad, ConvertTo-HexValue, Get-Stm32ReadValue, Test-MaskGate
