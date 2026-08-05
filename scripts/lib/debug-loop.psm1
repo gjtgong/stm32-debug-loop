@@ -179,4 +179,56 @@ function Test-MaskGate {
     return (($v -band $m) -eq $e)
 }
 
-Export-ModuleMember -Function Read-BoardConfig, Test-BoardConfig, Resolve-GdbServerExe, Resolve-GdbExe, New-GdbLoadScript, Invoke-GdbLoad, ConvertTo-HexValue, Get-Stm32ReadValue, Test-MaskGate
+function Test-RangeGate {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)][object]$Value,
+        [Parameter(Mandatory=$true)][object]$Min,
+        [Parameter(Mandatory=$true)][object]$Max
+    )
+    $v = ConvertTo-HexValue $Value
+    $lo = ConvertTo-HexValue $Min
+    $hi = ConvertTo-HexValue $Max
+    return ($v -ge $lo -and $v -le $hi)
+}
+
+function Test-FileCheckGate {
+    [CmdletBinding()]
+    param([Parameter(Mandatory=$true)][hashtable]$Gate)
+    # Host-side evidence gate (no target): file must exist; min_size and sha256
+    # are optional additional checks. Returns [ordered]@{ pass; detail }.
+    $result = [ordered]@{ pass = $false; detail = '' }
+    if (-not $Gate.ContainsKey('path')) {
+        $result.detail = 'file_check missing required key: path'
+        return $result
+    }
+    $path = [string]$Gate.path
+    if (-not (Test-Path -LiteralPath $path)) {
+        $result.detail = "file not found: $path"
+        return $result
+    }
+    $item = Get-Item -LiteralPath $path
+    if ($item -is [System.IO.DirectoryInfo]) {
+        $result.detail = "path is not a file: $path"
+        return $result
+    }
+    if ($Gate.ContainsKey('min_size') -and [long]$Gate.min_size -gt 0) {
+        if ($item.Length -lt [long]$Gate.min_size) {
+            $result.detail = "size $($item.Length) < min_size $($Gate.min_size)"
+            return $result
+        }
+    }
+    if ($Gate.ContainsKey('sha256') -and -not [string]::IsNullOrWhiteSpace([string]$Gate.sha256)) {
+        $expected = ([string]$Gate.sha256).Trim().ToLowerInvariant()
+        $actual = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actual -ne $expected) {
+            $result.detail = "sha256 mismatch (got $actual)"
+            return $result
+        }
+    }
+    $result.pass = $true
+    $result.detail = 'ok'
+    return $result
+}
+
+Export-ModuleMember -Function Read-BoardConfig, Test-BoardConfig, Resolve-GdbServerExe, Resolve-GdbExe, New-GdbLoadScript, Invoke-GdbLoad, ConvertTo-HexValue, Get-Stm32ReadValue, Test-MaskGate, Test-RangeGate, Test-FileCheckGate

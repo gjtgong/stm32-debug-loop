@@ -191,20 +191,21 @@ for ($i = 1; $i -le $Iterations; $i++) {
                     else { $g.pass = $true; $g.detail = 'matched' }
                 }
                 elseif ($gate.type -eq 'register_read') {
-                    # address / mask / expect are required; a missing one fails the gate
-                    $missing = @()
-                    foreach ($req in @('address', 'mask', 'expect')) {
-                        if (-not $gate.ContainsKey($req)) { $missing += $req }
+                    # address always required; then exactly one of mask+expect (exact)
+                    # or min+max (range). Both pairs present or neither -> gate fails.
+                    $hasAddr = $gate.ContainsKey('address')
+                    $hasExact = $gate.ContainsKey('mask') -and $gate.ContainsKey('expect')
+                    $hasRange = $gate.ContainsKey('min') -and $gate.ContainsKey('max')
+                    if (-not $hasAddr) {
+                        $g.detail = 'register_read missing required key: address'
                     }
-                    if ($missing.Count -gt 0) {
-                        $g.detail = "register_read missing required key(s): $($missing -join ',')"
+                    elseif ($hasExact -eq $hasRange) {
+                        $g.detail = 'register_read requires mask+expect or min+max'
                     }
                     else {
                         try {
                             $addr = [string]$gate.address
                             $width = if ($gate.ContainsKey('width')) { [int]$gate.width } else { 32 }
-                            $mask = ConvertTo-HexValue $gate.mask
-                            $expect = ConvertTo-HexValue $gate.expect
                             $evLog = Join-Path $iterDir ("evidence-{0}.log" -f $label)
                             $rrOut = & (Join-Path $PSScriptRoot 'stlink_debug.ps1') -Action ReadMemory -Address $addr -Count 1 -Width $width -OutputLog $evLog 2>&1
                             $rrText = $rrOut -join "`n"
@@ -213,13 +214,28 @@ for ($i = 1; $i -le $Iterations; $i++) {
                                 $g.detail = "address '$addr' not found in ST-Link output"
                             }
                             else {
-                                $masked = $value -band $mask
-                                if (Test-MaskGate -Value $value -Mask $mask -Expect $expect) {
-                                    $g.pass = $true
-                                    $g.detail = ('0x{0:X} & 0x{1:X} = 0x{2:X} == 0x{3:X}' -f $value, $mask, $masked, $expect)
+                                # optional mask applies before either comparison mode
+                                if ($gate.ContainsKey('mask')) { $value = $value -band (ConvertTo-HexValue $gate.mask) }
+                                if ($hasExact) {
+                                    $expect = ConvertTo-HexValue $gate.expect
+                                    if ($value -eq $expect) {
+                                        $g.pass = $true
+                                        $g.detail = ('0x{0:X} == 0x{1:X}' -f $value, $expect)
+                                    }
+                                    else {
+                                        $g.detail = ('0x{0:X} != 0x{1:X}' -f $value, $expect)
+                                    }
                                 }
                                 else {
-                                    $g.detail = ('0x{0:X} & 0x{1:X} = 0x{2:X} != 0x{3:X}' -f $value, $mask, $masked, $expect)
+                                    $min = ConvertTo-HexValue $gate.min
+                                    $max = ConvertTo-HexValue $gate.max
+                                    if (Test-RangeGate -Value $value -Min $min -Max $max) {
+                                        $g.pass = $true
+                                        $g.detail = ('0x{0:X} in [0x{1:X}, 0x{2:X}]' -f $value, $min, $max)
+                                    }
+                                    else {
+                                        $g.detail = ('0x{0:X} not in [0x{1:X}, 0x{2:X}]' -f $value, $min, $max)
+                                    }
                                 }
                             }
                         }
@@ -227,6 +243,12 @@ for ($i = 1; $i -le $Iterations; $i++) {
                             $g.detail = "register_read failed: $($_.Exception.Message)"
                         }
                     }
+                }
+                elseif ($gate.type -eq 'file_check') {
+                    # host-side, no target: path required; min_size / sha256 optional
+                    $fc = Test-FileCheckGate -Gate $gate
+                    $g.pass = $fc.pass
+                    $g.detail = $fc.detail
                 }
                 else {
                     $g.detail = "unknown gate type '$($gate.type)'"

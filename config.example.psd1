@@ -37,8 +37,12 @@
     }
 
     # 证据门：全部通过该轮才算"合格 pass"（judge=pass 之外的可选硬件证据）
+    # register_read 二选一：mask+expect（精确）或 min+max（范围，mask 可选）；
+    # file_check 为主机侧检查（文件存在 / 大小 / SHA256），无需目标硬件。
     evidence_check = @(
-        @{ type = 'register_read'; address = '0x42000000'; width = 32; mask = 0x400; expect = 0x400; label = '示例：读某寄存器' }
+        @{ type = 'register_read'; address = '0x42000000'; width = 32; mask = 0x400; expect = 0x400; label = '示例：精确比较' },
+        @{ type = 'register_read'; address = '0x42000000'; width = 32; min = 0x000; max = 0xFFF; label = '示例：范围比较' },
+        @{ type = 'file_check'; path = 'C:\path\to\app.elf'; min_size = 1024; sha256 = ''; label = '示例：产物文件检查' }
     )
 
     loop = @{
