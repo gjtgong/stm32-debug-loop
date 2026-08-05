@@ -7,4 +7,6 @@ break main
 set $sp = *(unsigned int*){{VECTOR}}
 set $pc = *(unsigned int*)({{VECTOR}}+4)
 continue
+{{STEADY_STATE_BLOCK}}
 continue
+{{REG_READS}}

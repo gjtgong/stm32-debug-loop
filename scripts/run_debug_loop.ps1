@@ -53,6 +53,23 @@ if ($cfg.ContainsKey('loop') -and $cfg.loop.ContainsKey('stop_when')) {
     else { throw "Unsupported loop.stop_when: '$stopWhen'" }
 }
 
+# Preflight: verify host/target prerequisites before touching the loop (non-DryRun)
+if (-not $DryRun) {
+    & (Join-Path $PSScriptRoot 'preflight.ps1') -Config $Config -ConsolePort $ConsolePort -Baud $Baud
+    if ($LASTEXITCODE -ne 0) {
+        Write-Output 'PREFLIGHT_FAIL'
+        exit 1
+    }
+}
+
+# Deterministic register reads: when project.steady_state is set AND there are
+# register_read gates, gdb halts the app at the steady-state point and reads the
+# registers via gdb (no post-detach ST-Link contention / nondeterminism).
+$steadyState = ''
+if ($cfg.project.ContainsKey('steady_state')) { $steadyState = [string]$cfg.project.steady_state }
+$registerGates = @($evidenceCheck | Where-Object { $_ -is [hashtable] -and $_.ContainsKey('type') -and $_.type -eq 'register_read' })
+$useSteadyState = (-not [string]::IsNullOrWhiteSpace($steadyState)) -and ($registerGates.Count -gt 0)
+
 $rounds = @()
 $consecutiveQualified = 0
 $earlySuccess = $false
@@ -113,10 +130,15 @@ for ($i = 1; $i -le $Iterations; $i++) {
         else {
             $serverStarted = $true
 
-            # 3) generate gdb script
+            # 3) generate gdb script (steady-state mode embeds break + x/ reads)
             $gdbScript = Join-Path $iterDir 'gdb_load.gdb'
             $gdbLog = Join-Path $iterDir 'gdb-load.log'
-            New-GdbLoadScript -Config $cfg -TemplatePath $gdbTmpl -OutputPath $gdbScript | Out-Null
+            if ($useSteadyState) {
+                New-GdbLoadScript -Config $cfg -TemplatePath $gdbTmpl -OutputPath $gdbScript -SteadyState $steadyState -RegisterGates $registerGates | Out-Null
+            }
+            else {
+                New-GdbLoadScript -Config $cfg -TemplatePath $gdbTmpl -OutputPath $gdbScript | Out-Null
+            }
 
             # 4) serial capture in background (parallel with gdb run). The capture
             # window spans the whole gdb run plus margin, and -ReadyFile signals that
@@ -205,15 +227,23 @@ for ($i = 1; $i -le $Iterations; $i++) {
                     else {
                         try {
                             $addr = [string]$gate.address
-                            $width = if ($gate.ContainsKey('width')) { [int]$gate.width } else { 32 }
-                            $evLog = Join-Path $iterDir ("evidence-{0}.log" -f $label)
-                            $rrOut = & (Join-Path $PSScriptRoot 'stlink_debug.ps1') -Action ReadMemory -Address $addr -Count 1 -Width $width -OutputLog $evLog 2>&1
-                            $rrText = $rrOut -join "`n"
-                            $value = Get-Stm32ReadValue $rrText $addr
-                            if ($null -eq $value) {
-                                $g.detail = "address '$addr' not found in ST-Link output"
+                            $value = $null
+                            if ($useSteadyState) {
+                                # deterministic: value captured by gdb at the steady-state halt
+                                $gdbLogText = Get-Content -Raw -Encoding UTF8 -LiteralPath $gdbLog
+                                $value = Get-Stm32ReadValue $gdbLogText $addr
+                                if ($null -eq $value) { $g.detail = "address '$addr' not found in gdb output" }
                             }
                             else {
+                                # legacy: ST-Link read after the gdb server is stopped
+                                $width = if ($gate.ContainsKey('width')) { [int]$gate.width } else { 32 }
+                                $evLog = Join-Path $iterDir ("evidence-{0}.log" -f $label)
+                                $rrOut = & (Join-Path $PSScriptRoot 'stlink_debug.ps1') -Action ReadMemory -Address $addr -Count 1 -Width $width -OutputLog $evLog 2>&1
+                                $rrText = $rrOut -join "`n"
+                                $value = Get-Stm32ReadValue $rrText $addr
+                                if ($null -eq $value) { $g.detail = "address '$addr' not found in ST-Link output" }
+                            }
+                            if ($null -ne $value) {
                                 # optional mask applies before either comparison mode
                                 if ($gate.ContainsKey('mask')) { $value = $value -band (ConvertTo-HexValue $gate.mask) }
                                 if ($hasExact) {

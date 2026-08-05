@@ -81,17 +81,42 @@ function New-GdbLoadScript {
     param(
         [hashtable]$Config,
         [Parameter(Mandatory=$true)][string]$TemplatePath,
-        [Parameter(Mandatory=$true)][string]$OutputPath
+        [Parameter(Mandatory=$true)][string]$OutputPath,
+        [string]$SteadyState = '',
+        [object[]]$RegisterGates = @()
     )
     $template = Get-Content -Raw -LiteralPath $TemplatePath
     # gdb's command-line parser treats backslashes as escape sequences, so a
     # Windows path like C:\Users\... would be mangled to C:Users.... Normalize
     # to forward slashes for the file "..." line.
     $elf = $Config.project.elf -replace '\\', '/'
+
+    # Steady-state block: when set, halt the app at a symbol/address after it
+    # has reached the state we want to observe (deterministic register reads).
+    $steadyBlock = ''
+    if (-not [string]::IsNullOrWhiteSpace($SteadyState)) {
+        $steadyBlock = "break $SteadyState"
+    }
+    # Register reads via gdb at the steady-state halt: one x/<sz>x per gate.
+    $regReads = ''
+    if ($steadyBlock -and $RegisterGates.Count -gt 0) {
+        $lines = foreach ($g in $RegisterGates) {
+            if ($g.ContainsKey('type') -and $g.type -eq 'register_read' -and $g.ContainsKey('address')) {
+                $width = if ($g.ContainsKey('width')) { [int]$g.width } else { 32 }
+                $sz = switch ($width) { 8 { 'b' } 16 { 'h' } default { 'w' } }
+                # gdb examine: x/<size>x  (w=word, h=halfword, b=byte; trailing x = hex format)
+                "x/${sz}x $($g.address)"
+            }
+        }
+        $regReads = ($lines -join "`n")
+    }
+
     $script = $template.
         Replace('{{ELF}}', $elf).
         Replace('{{PORT}}', [string]$Config.target.gdb_port).
-        Replace('{{VECTOR}}', $Config.project.vector_table_address)
+        Replace('{{VECTOR}}', $Config.project.vector_table_address).
+        Replace('{{STEADY_STATE_BLOCK}}', $steadyBlock).
+        Replace('{{REG_READS}}', $regReads)
     # UTF-8 without BOM: Set-Content -Encoding UTF8 on Windows PowerShell 5.1
     # prepends a BOM, which makes gdb -batch -x <script> fail on line 1.
     [System.IO.File]::WriteAllText($OutputPath, $script)

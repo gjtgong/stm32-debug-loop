@@ -11,6 +11,7 @@ Assert-True ((ConvertTo-HexValue '400') -eq 1024) "bare string '400' -> 1024"
 # Get-Stm32ReadValue: parses STM32_Programmer_CLI "addr : value" lines
 Assert-True ((Get-Stm32ReadValue '0x42000000 : 0x00000400' '0x42000000') -eq 1024) 'prefixed hex value parsed'
 Assert-True ((Get-Stm32ReadValue '0x42000000 : 00000400' '0x42000000') -eq 1024) 'bare hex value parsed'
+Assert-True ((Get-Stm32ReadValue "0x42000000:`t0x00000400" '0x42000000') -eq 1024) 'gdb x/wx tab-separated output parsed'
 Assert-True ($null -eq (Get-Stm32ReadValue '0x20000000 : 0x00000400' '0x42000000')) 'needle absent -> null'
 
 # Test-MaskGate: ((value -band mask) -eq expect)

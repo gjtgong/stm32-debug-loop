@@ -23,6 +23,7 @@
     project = @{
         elf                  = 'C:\path\to\app.elf'
         vector_table_address = '0x00000000'      # .isr_vector 实际 LMA（N6 Debug 是段基址+0x400）
+        steady_state         = ''                # 可选：app 到达此符号/地址后 gdb 停住，register_read 读到确定状态；仅在需要确定性寄存器读时配置
         build_cmd            = ''                # 可选：headless 编译命令；空 = 不编译
     }
 

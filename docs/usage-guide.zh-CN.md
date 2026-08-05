@@ -28,6 +28,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run_debug_loop.ps1 `
   -Config profiles\atk-cnn647b.config.psd1 -Iterations 3 -ConsolePort COM11
 ```
 
+> **跑前自动检查（preflight）**：真机运行前先跑 `scripts/preflight.ps1`——检查 config、ELF、
+> ST-Link 探头、COM 口、目标连接；任一硬性检查失败即 `PREFLIGHT_FAIL` 退出，避免空跑。
+> 可单独预览：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/preflight.ps1 -Config profiles\atk-cnn647b.config.psd1 -ConsolePort COMx -DryRun`（dry-run 跳过硬件检查）。
+
 ### 4. 看结果
 
 每轮证据在 `logs\iteration-<n>\`：
@@ -73,6 +77,7 @@ Copy-Item config.example.psd1 profiles\myboard.config.psd1
 | serial.baud | 串口波特率 | 115200 |
 | project.elf | app 的 ELF 路径 | C:\...\app.elf |
 | project.vector_table_address | **`.isr_vector` 的实际 LMA**（见下） | 0x34000400 |
+| project.steady_state | 可选：app 到达此符号/地址后 gdb 停住，`register_read` 读到确定状态（确定性寄存器读） | 留空即可 |
 | project.build_cmd | 可选：headless 编译命令；留空 = 不编译 | |
 | judgment.expected_regex | app 会打印的**特征字符串**（命中=通过） | '请输入数据\|回车键结束' |
 | judgment.fail_regex | 出现即失败的模式 | 'HardFault\|ASSERT' |
