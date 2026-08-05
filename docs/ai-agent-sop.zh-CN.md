@@ -10,6 +10,13 @@
 串口 COM 口会随 USB 重插改变（如 COM8 → COM11）。**每次运行前向使用者确认当前 COM 口**，
 用 `-ConsolePort` 传给 `run_debug_loop.ps1`，不要依赖 profile 里的默认值；无法确认时不要猜。
 
+## 1.2 任务完成判定（如何知道做完了）
+1. **先定完成标准**：任务含糊时先向使用者澄清"什么叫完成"（串口有特征输出？连续几轮稳定？某个寄存器/GPIO 状态？），不许猜。
+2. **翻译成证据门**：把标准映射到 config 的 `evidence_check`（`serial_regex` 串口特征 / `register_read` ST-Link 读寄存器）与 `loop.stop_when`（如 `consecutive_pass:2`）。
+3. **逐条对照证据评估**：一轮 `qualified` = 主判定 pass **且所有证据门通过**；连续 K 轮合格（每轮间有复位）才 `TASK_SUCCESS`。
+4. **如实报告**：`TASK_SUCCESS` 必须附 `logs/result.json` 与每轮证据路径；未达标报 `TASK_FAIL` + 诊断；`completed_unverified` 不得写成成功。
+- 工具给出的确定性完成信号：`TASK_SUCCESS` / `TASK_FAIL` + `result.json`（含每轮命中的证据门）。AI 不在此之外虚报完成。
+
 ## 2. 上下文压缩/交接前的状态快照
 任何会话压缩、切换、交接前，必须在 `logs/handoff.md` 写一段快照：
 ```text
