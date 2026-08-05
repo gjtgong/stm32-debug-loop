@@ -17,7 +17,7 @@
 ## 2. 接线与工具
 
 - ST-Link SWD（SN 52FF65067180544931500287，FW V2J47S7），电压 ~3.28V。
-- 串口 console：**COM8**（CH340 USB 转串口），**115200/8N1**。USART1 引脚 **PE5=TX, PE6=RX**。
+- 串口 console：**COM11**（CH340 USB 转串口），**115200/8N1**。USART1 引脚 **PE5=TX, PE6=RX**（注意：拔插后端口可能改变，以设备管理器为准）。
 - 工具：ST-LINK_gdbserver.exe（v7.x）、CubeIDE 内置 STM32CubeProgrammer、arm-none-eabi-gdb。
 
 ## 3. 镜像与地址

@@ -37,9 +37,9 @@ if ($Action -eq 'Stop') {
 
 $serverExe = Resolve-GdbServerExe $cfg
 $cmd = "-p $($cfg.target.gdb_port) -d -k -m $($cfg.target.apid)"
-if (-not [string]::IsNullOrWhiteSpace($cfg.target.serial)) { $cmd += " -i $($cfg.target.serial)" }
+if ($cfg.target.ContainsKey('serial') -and -not [string]::IsNullOrWhiteSpace($cfg.target.serial)) { $cmd += " -i $($cfg.target.serial)" }
 # 注意：路径不能以反斜杠结尾，否则会吞掉引号（Windows 命令行规则）
-if (-not [string]::IsNullOrWhiteSpace($cfg.external_loader)) { $cmd += " -el `"$($cfg.external_loader)`"" }
+if ($cfg.ContainsKey('external_loader') -and -not [string]::IsNullOrWhiteSpace($cfg.external_loader)) { $cmd += " -el `"$($cfg.external_loader)`"" }
 $cmd += " -cp `"$($cfg.cube_programmer)`""
 if (-not $LogFile) { $LogFile = Join-Path $PSScriptRoot '..\logs\gdb-server.log' }
 $cmd += " -f `"$LogFile`" -v -l 31"
