@@ -47,9 +47,13 @@ function Test-BoardConfig {
 function Resolve-GdbServerExe {
     [CmdletBinding()]
     param([hashtable]$Config)
-    if ($Config.ContainsKey('gdb_server_exe') -and (Test-Path -LiteralPath $Config.gdb_server_exe)) {
+    if ($Config.ContainsKey('gdb_server_exe') -and -not [string]::IsNullOrWhiteSpace([string]$Config.gdb_server_exe) -and (Test-Path -LiteralPath $Config.gdb_server_exe)) {
         return $Config.gdb_server_exe
     }
+    # PATH lookup works on Windows and Linux (pwsh) when the tool is on PATH.
+    $cmd = Get-Command 'ST-LINK_gdbserver' -ErrorAction SilentlyContinue
+    if ($null -ne $cmd -and $cmd.CommandType -eq 'Application' -and -not [string]::IsNullOrWhiteSpace($cmd.Source)) { return $cmd.Source }
+    # Windows fallback paths (unchanged)
     foreach ($root in @('C:\ST', 'C:\Program Files\STMicroelectronics')) {
         if (Test-Path -LiteralPath $root) {
             $hit = Get-ChildItem -Path $root -Recurse -Filter 'ST-LINK_gdbserver.exe' -ErrorAction SilentlyContinue |
@@ -57,15 +61,27 @@ function Resolve-GdbServerExe {
             if ($null -ne $hit) { return $hit.FullName }
         }
     }
-    throw 'ST-LINK_gdbserver.exe not found. Set gdb_server_exe in config or install STM32CubeIDE.'
+    # Linux fallback paths (native binary has no .exe suffix)
+    foreach ($root in @('/opt/ST', '/usr/local/bin', '/usr/bin')) {
+        if (Test-Path -LiteralPath $root) {
+            $hit = Get-ChildItem -Path $root -Recurse -Include 'ST-LINK_gdbserver', 'ST-LINK_gdbserver.exe' -ErrorAction SilentlyContinue |
+                Where-Object { -not $_.PSIsContainer } | Select-Object -First 1
+            if ($null -ne $hit) { return $hit.FullName }
+        }
+    }
+    throw 'ST-LINK_gdbserver not found. Set gdb_server_exe in config or install STM32CubeIDE.'
 }
 
 function Resolve-GdbExe {
     [CmdletBinding()]
     param([hashtable]$Config)
-    if ($Config.ContainsKey('gdb_exe') -and (Test-Path -LiteralPath $Config.gdb_exe)) {
+    if ($Config.ContainsKey('gdb_exe') -and -not [string]::IsNullOrWhiteSpace([string]$Config.gdb_exe) -and (Test-Path -LiteralPath $Config.gdb_exe)) {
         return $Config.gdb_exe
     }
+    # PATH lookup works on Windows and Linux (pwsh) when the tool is on PATH.
+    $cmd = Get-Command 'arm-none-eabi-gdb' -ErrorAction SilentlyContinue
+    if ($null -ne $cmd -and $cmd.CommandType -eq 'Application' -and -not [string]::IsNullOrWhiteSpace($cmd.Source)) { return $cmd.Source }
+    # Windows fallback paths (unchanged)
     $candidates = @(
         'C:\Program Files (x86)\GNU Arm Embedded Toolchain\10 2021.10\bin\arm-none-eabi-gdb.exe',
         'C:\Program Files\GNU Arm Embedded Toolchain\10 2021.10\bin\arm-none-eabi-gdb.exe'
@@ -73,7 +89,17 @@ function Resolve-GdbExe {
     foreach ($c in $candidates) {
         if (Test-Path -LiteralPath $c) { return $c }
     }
-    throw 'arm-none-eabi-gdb.exe not found. Set gdb_exe in config.'
+    # Linux fallback paths
+    $linuxCandidates = @(
+        '/usr/bin/arm-none-eabi-gdb',
+        '/usr/local/bin/arm-none-eabi-gdb',
+        '/opt/gcc-arm-none-eabi/bin/arm-none-eabi-gdb',
+        '/opt/arm-gnu-toolchain/bin/arm-none-eabi-gdb'
+    )
+    foreach ($c in $linuxCandidates) {
+        if (Test-Path -LiteralPath $c) { return $c }
+    }
+    throw 'arm-none-eabi-gdb not found. Set gdb_exe in config.'
 }
 
 function New-GdbLoadScript {

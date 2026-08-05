@@ -98,6 +98,11 @@ function Resolve-ProgrammerCli {
         }
         return $candidate
     }
+    # PATH lookup first (covers Linux + Windows when the CLI is on PATH).
+    $cmd = Get-Command 'STM32_Programmer_CLI' -ErrorAction SilentlyContinue
+    if ($null -ne $cmd -and $cmd.CommandType -eq 'Application' -and -not [string]::IsNullOrWhiteSpace($cmd.Source)) {
+        return [IO.Path]::GetFullPath($cmd.Source)
+    }
     $candidates = New-Object System.Collections.Generic.List[string]
     foreach ($pf in @(
         [Environment]::GetEnvironmentVariable('ProgramFiles'),

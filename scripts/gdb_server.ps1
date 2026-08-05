@@ -52,7 +52,12 @@ if ($DryRun) {
 if (Test-Path -LiteralPath $LogFile) { Remove-Item -LiteralPath $LogFile -Force }
 $logDir = Split-Path $LogFile -Parent
 if ($logDir) { New-Item -ItemType Directory -Force -Path $logDir | Out-Null }
-$proc = Start-Process -FilePath $serverExe -ArgumentList $cmd -PassThru -WindowStyle Hidden
+# -WindowStyle is Windows-only (pwsh on Linux rejects it), so add it conditionally.
+# Robust cross-version check: PS 5.1 lacks $IsWindows, so use the OS platform enum.
+$isWindows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+$startParams = @{ FilePath = $serverExe; ArgumentList = $cmd; PassThru = $true }
+if ($isWindows) { $startParams.WindowStyle = 'Hidden' }
+$proc = Start-Process @startParams
 Set-Content -LiteralPath $StateFile -Value $proc.Id -Encoding UTF8
 
 $deadline = [DateTime]::UtcNow.AddSeconds($ReadyTimeoutSec)

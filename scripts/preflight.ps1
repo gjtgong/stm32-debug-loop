@@ -74,9 +74,14 @@ else {
     }
     else {
         try {
-            $cli = Join-Path ([string]$cfg.cube_programmer) 'STM32_Programmer_CLI.exe'
-            if (-not (Test-Path -LiteralPath $cli)) {
-                Write-Preflight 'stlink' 'FAIL' "STM32_Programmer_CLI.exe not found at: $cli"
+            # Linux binary has no .exe suffix; try both names under cube_programmer.
+            $cliCandidates = @(
+                (Join-Path ([string]$cfg.cube_programmer) 'STM32_Programmer_CLI'),
+                (Join-Path ([string]$cfg.cube_programmer) 'STM32_Programmer_CLI.exe')
+            )
+            $cli = $cliCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+            if ($null -eq $cli) {
+                Write-Preflight 'stlink' 'FAIL' "STM32_Programmer_CLI not found under: $($cfg.cube_programmer)"
                 $hardFail = $true
             }
             else {
