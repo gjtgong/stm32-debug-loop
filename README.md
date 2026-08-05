@@ -1,6 +1,8 @@
 # stm32-debug-loop
 
-通用 STM32 自主调试循环工具（Apache-2.0）。任何 ST-Link + GDB server 的 STM32 板都能跑通：
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+
+通用 STM32 自主调试循环工具（[Apache-2.0](LICENSE)）。任何 ST-Link + GDB server 的 STM32 板都能跑通：
 **检查 BOOT → 编译 → GDB server → gdb load/run → 串口正则判定 → 复位 → 循环**，每阶段收集可核验证据。
 
 > 完整使用说明与换板子指南见 [docs/usage-guide.zh-CN.md](docs/usage-guide.zh-CN.md)。
@@ -51,4 +53,4 @@ serial.txt / serial.json / iteration.json / reset.log。`serial.raw` 是不可�
 
 ## 许可
 
-Apache-2.0。详见 `LICENSE`。
+[Apache-2.0](LICENSE)。
