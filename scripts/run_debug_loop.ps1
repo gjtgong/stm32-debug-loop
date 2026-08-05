@@ -7,6 +7,9 @@ Each iteration writes an isolated evidence directory logs/iteration-<n>/ with
 build.log, gdb-server.log, gdb-load.log, serial.raw/.txt, iteration.json, reset.log.
 Serial capture runs IN PARALLEL with the gdb run (the app must be running while
 capturing). gdb runs under a timeout because the template's double-continue blocks.
+Success is evidence-gated: a round is "qualified" only when judge=pass AND every
+optional evidence_check gate passes (serial_regex and/or register_read over ST-Link).
+loop.stop_when decides when the whole run succeeds (first_pass | consecutive_pass:N | iterations).
 Use -DryRun to validate the flow without touching hardware.
 #>
 [CmdletBinding()]
@@ -24,6 +27,33 @@ param(
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 
+function ConvertTo-HexValue([object]$Val) {
+    if ($null -eq $Val) { return [long]0 }
+    if ($Val -is [string]) {
+        $s = $Val.Trim()
+        if ($s -match '^0[xX]') { $s = $s.Substring(2) }
+        return [Convert]::ToInt64($s, 16)
+    }
+    return [long]$Val
+}
+
+function Get-Stm32ReadValue([string]$Text, [string]$Address) {
+    $needle = $Address.ToLowerInvariant()
+    $firstValue = $null
+    foreach ($line in ($Text -split "`r?`n")) {
+        if ($line -match '^\s*(0x[0-9A-Fa-f]+)\s*:\s*((?:(?:0x)?[0-9A-Fa-f]+[\s,]*)+)') {
+            $addr = $matches[1].ToLowerInvariant()
+            $values = @($matches[2] -split '[\s,]+' | Where-Object { $_ -ne '' })
+            if ($values.Count -gt 0) {
+                $val = [Convert]::ToInt64(($values[0] -replace '^0x', ''), 16)
+                if ($null -eq $firstValue) { $firstValue = $val }
+                if ($addr -eq $needle) { return $val }
+            }
+        }
+    }
+    return $firstValue
+}
+
 Import-Module (Join-Path $PSScriptRoot 'lib\debug-loop.psm1') -Force
 $cfg = Read-BoardConfig $Config
 $errors = Test-BoardConfig $cfg
@@ -31,6 +61,27 @@ if ($errors.Count -gt 0) { throw "Config invalid: $($errors -join '; ')" }
 if (-not $ResetMethod) { $ResetMethod = $cfg.reset.method }
 $captureSec = $cfg.judgment.capture_sec
 $gdbTmpl = Join-Path $PSScriptRoot 'gdb_load.gdb.tmpl'
+
+# Optional evidence gates + loop stop criterion (additive; absent = no gates, run all iterations)
+$evidenceCheck = @()
+if ($cfg.ContainsKey('evidence_check')) { $evidenceCheck = @($cfg.evidence_check) }
+$stopWhen = 'iterations'
+$stopWhenKind = 'iterations'
+$stopWhenN = 0
+if ($cfg.ContainsKey('loop') -and $cfg.loop.ContainsKey('stop_when')) {
+    $stopWhen = [string]$cfg.loop.stop_when
+    if ($stopWhen -eq 'first_pass') { $stopWhenKind = 'first_pass' }
+    elseif ($stopWhen -match '^consecutive_pass:(\d+)$') {
+        $stopWhenKind = 'consecutive_pass'
+        $stopWhenN = [int]$Matches[1]
+    }
+    elseif ($stopWhen -eq 'iterations') { $stopWhenKind = 'iterations' }
+    else { throw "Unsupported loop.stop_when: '$stopWhen'" }
+}
+
+$rounds = @()
+$consecutiveQualified = 0
+$earlySuccess = $false
 
 for ($i = 1; $i -le $Iterations; $i++) {
     $iterDir = Join-Path $OutputDir ("iteration-{0}" -f $i)
@@ -60,16 +111,17 @@ for ($i = 1; $i -le $Iterations; $i++) {
     }
 
     # 2-8) hardware section with error-path cleanup: server start, gdb script,
-    # serial capture (parallel), gdb load, judge, reset, stop server, iteration.json.
+    # serial capture (parallel), gdb load, judge, evidence gates, reset, stop server.
     # try/catch/finally guarantees the server is stopped and the serial job is
-    # cleaned up even on exception, and that an error iteration.json is written
-    # whenever the normal completion marker was not reached.
+    # cleaned up even on exception, and that an error iteration.json/round is
+    # recorded whenever the normal completion marker was not reached.
     $serverStarted = $false
     $iterCompleted = $false
     $serialJob = $null
     $iterErrorMsg = $null
     $reset = 'none'
     $serverState = ''
+    $round = $null
     try {
         # effective serial port/baud: runtime overrides win, else config
         $port = if ($ConsolePort) { $ConsolePort } else { $cfg.serial.console_port }
@@ -82,92 +134,155 @@ for ($i = 1; $i -le $Iterations; $i++) {
         if ($LASTEXITCODE -ne 0) {
             $iterErrorMsg = "gdb-server failed (see $serverLog)"
             Write-Output "ITER $i ERROR gdb-server failed (see $serverLog)"
-            continue
         }
-        $serverStarted = $true
+        else {
+            $serverStarted = $true
 
-        # 3) generate gdb script
-        $gdbScript = Join-Path $iterDir 'gdb_load.gdb'
-        $gdbLog = Join-Path $iterDir 'gdb-load.log'
-        New-GdbLoadScript -Config $cfg -TemplatePath $gdbTmpl -OutputPath $gdbScript | Out-Null
+            # 3) generate gdb script
+            $gdbScript = Join-Path $iterDir 'gdb_load.gdb'
+            $gdbLog = Join-Path $iterDir 'gdb-load.log'
+            New-GdbLoadScript -Config $cfg -TemplatePath $gdbTmpl -OutputPath $gdbScript | Out-Null
 
-        # 4) serial capture in background (parallel with gdb run). The capture
-        # window spans the whole gdb run plus margin, and -ReadyFile signals that
-        # the port is open before we boot the app via gdb.
-        $rawFile = Join-Path $iterDir 'serial.raw'
-        $summary = Join-Path $iterDir 'serial.json'
-        $readyFile = Join-Path $iterDir 'serial.ready'
-        $captureDur = $captureSec + $GdbTimeoutSec + 5
-        if ($port) {
-            $serialJob = Start-Job -ScriptBlock {
-                param($cap, $port, $baud, $dur, $raw, $sum, $ready)
-                & $cap -Port $port -Baud $baud -DurationSec $dur -OutputFile $raw -SummaryFile $sum -ReadyFile $ready 2>&1 | Out-Null
-            } -ArgumentList (Join-Path $PSScriptRoot 'serial_capture.ps1'), $port, $baud, $captureDur, $rawFile, $summary, $readyFile
+            # 4) serial capture in background (parallel with gdb run). The capture
+            # window spans the whole gdb run plus margin, and -ReadyFile signals that
+            # the port is open before we boot the app via gdb.
+            $rawFile = Join-Path $iterDir 'serial.raw'
+            $summary = Join-Path $iterDir 'serial.json'
+            $readyFile = Join-Path $iterDir 'serial.ready'
+            $captureDur = $captureSec + $GdbTimeoutSec + 5
+            if ($port) {
+                $serialJob = Start-Job -ScriptBlock {
+                    param($cap, $port, $baud, $dur, $raw, $sum, $ready)
+                    & $cap -Port $port -Baud $baud -DurationSec $dur -OutputFile $raw -SummaryFile $sum -ReadyFile $ready 2>&1 | Out-Null
+                } -ArgumentList (Join-Path $PSScriptRoot 'serial_capture.ps1'), $port, $baud, $captureDur, $rawFile, $summary, $readyFile
 
-            # wait for the port to be open before running gdb
-            $deadline = [DateTime]::UtcNow.AddSeconds(20)
-            while (-not (Test-Path -LiteralPath $readyFile) -and [DateTime]::UtcNow -lt $deadline) {
-                Start-Sleep -Milliseconds 250
+                # wait for the port to be open before running gdb
+                $deadline = [DateTime]::UtcNow.AddSeconds(20)
+                while (-not (Test-Path -LiteralPath $readyFile) -and [DateTime]::UtcNow -lt $deadline) {
+                    Start-Sleep -Milliseconds 250
+                }
+                if (-not (Test-Path -LiteralPath $readyFile)) {
+                    Write-Output "ITER $i WARNING serial ready file not seen: $readyFile"
+                }
             }
-            if (-not (Test-Path -LiteralPath $readyFile)) {
-                Write-Output "ITER $i WARNING serial ready file not seen: $readyFile"
+
+            # 5) gdb load + run (app runs during capture); killed by timeout
+            $gdbOut = Invoke-GdbLoad -Config $cfg -ScriptPath $gdbScript -LogPath $gdbLog -TimeoutSec $GdbTimeoutSec
+            if ($gdbOut -match 'Breakpoint 1, main') { $load = 'main-hit' }
+            elseif ($gdbOut -match 'Remote communication error|Target disconnected') { $load = 'disconnected' }
+            else { $load = 'loaded-unknown' }
+
+            # 6) wait for serial capture + judge (base serial gate)
+            $judge = [ordered]@{ status = 'visual-fallback'; reason = 'no console_port configured' }
+            if ($port) {
+                if ($null -ne $serialJob) {
+                    Wait-Job $serialJob -Timeout ($captureDur + 30) | Out-Null
+                    Remove-Job $serialJob -Force
+                    $serialJob = $null
+                }
+                if (Test-Path -LiteralPath $rawFile) {
+                    $bytes = [IO.File]::ReadAllBytes($rawFile)
+                    $text = [Text.Encoding]::UTF8.GetString($bytes)
+                    [IO.File]::WriteAllText((Join-Path $iterDir 'serial.txt'), $text)
+                    $expected = $cfg.judgment.expected_regex
+                    $fail = $cfg.judgment.fail_regex
+                    if ($expected -and $text -notmatch $expected) { $judge.status='fail'; $judge.reason="expected '$expected' not matched" }
+                    elseif ($fail -and $text -match $fail) { $judge.status='fail'; $judge.reason="fail regex '$fail' matched" }
+                    else { $judge.status='pass'; $judge.reason='regex check passed' }
+                } else {
+                    $judge.status = 'fail'; $judge.reason = "serial.raw not produced: $rawFile"
+                }
             }
+
+            # 7) reset
+            switch ($ResetMethod) {
+                'stlink_hard_reset' {
+                    & (Join-Path $PSScriptRoot 'stlink_debug.ps1') -Action Reset -ResetType 2 -AllowTargetControl `
+                        -OutputLog (Join-Path $iterDir 'reset.log') | Out-Null
+                    $reset = 'stlink_hard_reset'
+                }
+                'none' { $reset = 'none' }
+                default { $reset = "unsupported:$ResetMethod" }
+            }
+
+            # 8) stop server (ST-Link must be free before register_read gates)
+            & (Join-Path $PSScriptRoot 'gdb_server.ps1') -Config $Config -Action Stop -StateFile $serverState | Out-Null
+            $serverStarted = $false
+
+            # 9) evidence gates: a round is qualified only if judge=pass AND all gates pass
+            $gates = @()
+            $gatesAllPass = $true
+            $serialTxtPath = Join-Path $iterDir 'serial.txt'
+            $serialText = if (Test-Path -LiteralPath $serialTxtPath) { Get-Content -Raw -LiteralPath $serialTxtPath } else { $null }
+            foreach ($gate in $evidenceCheck) {
+                $label = if ($gate.ContainsKey('label')) { [string]$gate.label } else { [string]$gate.type }
+                $g = [ordered]@{ type = $gate.type; label = $label; pass = $false; detail = '' }
+                if ($gate.type -eq 'serial_regex') {
+                    $exp = if ($gate.ContainsKey('expected')) { [string]$gate.expected } else { '' }
+                    $freg = if ($gate.ContainsKey('fail')) { [string]$gate.fail } else { '' }
+                    if ($null -eq $serialText) { $g.detail = 'serial.txt missing (no capture)' }
+                    elseif ($exp -and $serialText -notmatch $exp) { $g.detail = "expected '$exp' not matched" }
+                    elseif ($freg -and $serialText -match $freg) { $g.detail = "fail regex '$freg' matched" }
+                    else { $g.pass = $true; $g.detail = 'matched' }
+                }
+                elseif ($gate.type -eq 'register_read') {
+                    try {
+                        $addr = [string]$gate.address
+                        $width = if ($gate.ContainsKey('width')) { [int]$gate.width } else { 32 }
+                        $mask = ConvertTo-HexValue $(if ($gate.ContainsKey('mask')) { $gate.mask } else { 0 })
+                        $expect = ConvertTo-HexValue $(if ($gate.ContainsKey('expect')) { $gate.expect } else { 0 })
+                        $evLog = Join-Path $iterDir ("evidence-{0}.log" -f $label)
+                        $rrOut = & (Join-Path $PSScriptRoot 'stlink_debug.ps1') -Action ReadMemory -Address $addr -Count 1 -Width $width -OutputLog $evLog 2>&1
+                        $rrText = $rrOut -join "`n"
+                        $value = Get-Stm32ReadValue $rrText $addr
+                        if ($null -eq $value) {
+                            $g.detail = "no value parsed from ST-Link output: $rrText"
+                        }
+                        else {
+                            $masked = $value -band $mask
+                            if ($masked -eq $expect) {
+                                $g.pass = $true
+                                $g.detail = ('0x{0:X} & 0x{1:X} = 0x{2:X} == 0x{3:X}' -f $value, $mask, $masked, $expect)
+                            }
+                            else {
+                                $g.detail = ('0x{0:X} & 0x{1:X} = 0x{2:X} != 0x{3:X}' -f $value, $mask, $masked, $expect)
+                            }
+                        }
+                    }
+                    catch {
+                        $g.detail = "register_read failed: $($_.Exception.Message)"
+                    }
+                }
+                else {
+                    $g.detail = "unknown gate type '$($gate.type)'"
+                }
+                $gates += $g
+                if (-not $g.pass) { $gatesAllPass = $false }
+            }
+            $qualified = ($judge.status -eq 'pass') -and $gatesAllPass
+            $round = [ordered]@{
+                iteration    = $i
+                qualified    = $qualified
+                judge_status = $judge.status
+                gates        = $gates
+                evidence     = $iterDir
+                status       = if ($qualified) { 'pass' } else { 'fail' }
+            }
+            $iteration = [ordered]@{
+                iteration = $i
+                build     = $buildResult
+                load      = $load
+                judge     = $judge
+                gates     = $gates
+                qualified = $qualified
+                reset     = $reset
+                evidence  = $iterDir
+                status    = $round.status
+            }
+            ($iteration | ConvertTo-Json -Depth 6) | Set-Content -LiteralPath (Join-Path $iterDir 'iteration.json') -Encoding UTF8
+            $iterCompleted = $true
+            Write-Output "ITER $i load=$load judge=$($judge.status) qualified=$qualified status=$($round.status)"
         }
-
-        # 5) gdb load + run (app runs during capture); killed by timeout
-        $gdbOut = Invoke-GdbLoad -Config $cfg -ScriptPath $gdbScript -LogPath $gdbLog -TimeoutSec $GdbTimeoutSec
-        if ($gdbOut -match 'Breakpoint 1, main') { $load = 'main-hit' }
-        elseif ($gdbOut -match 'Remote communication error|Target disconnected') { $load = 'disconnected' }
-        else { $load = 'loaded-unknown' }
-
-        # 6) wait for serial capture + judge
-        $judge = [ordered]@{ status = 'visual-fallback'; reason = 'no console_port configured' }
-        if ($port) {
-            if ($null -ne $serialJob) {
-                Wait-Job $serialJob -Timeout ($captureDur + 30) | Out-Null
-                Remove-Job $serialJob -Force
-                $serialJob = $null
-            }
-            if (Test-Path -LiteralPath $rawFile) {
-                $bytes = [IO.File]::ReadAllBytes($rawFile)
-                $text = [Text.Encoding]::UTF8.GetString($bytes)
-                [IO.File]::WriteAllText((Join-Path $iterDir 'serial.txt'), $text)
-                $expected = $cfg.judgment.expected_regex
-                $fail = $cfg.judgment.fail_regex
-                if ($expected -and $text -notmatch $expected) { $judge.status='fail'; $judge.reason="expected '$expected' not matched" }
-                elseif ($fail -and $text -match $fail) { $judge.status='fail'; $judge.reason="fail regex '$fail' matched" }
-                else { $judge.status='pass'; $judge.reason='regex check passed' }
-            } else {
-                $judge.status = 'fail'; $judge.reason = "serial.raw not produced: $rawFile"
-            }
-        }
-
-        # 7) reset
-        switch ($ResetMethod) {
-            'stlink_hard_reset' {
-                & (Join-Path $PSScriptRoot 'stlink_debug.ps1') -Action Reset -ResetType 2 -AllowTargetControl `
-                    -OutputLog (Join-Path $iterDir 'reset.log') | Out-Null
-                $reset = 'stlink_hard_reset'
-            }
-            'none' { $reset = 'none' }
-            default { $reset = "unsupported:$ResetMethod" }
-        }
-
-        # 8) stop server + iteration.json
-        & (Join-Path $PSScriptRoot 'gdb_server.ps1') -Config $Config -Action Stop -StateFile $serverState | Out-Null
-        $serverStarted = $false
-        $iteration = [ordered]@{
-            iteration = $i
-            build     = $buildResult
-            load      = $load
-            judge     = $judge
-            reset     = $reset
-            evidence  = $iterDir
-            status    = if ($judge.status -eq 'fail') { 'fail' } else { 'pass' }
-        }
-        ($iteration | ConvertTo-Json -Depth 4) | Set-Content -LiteralPath (Join-Path $iterDir 'iteration.json') -Encoding UTF8
-        $iterCompleted = $true
-        Write-Output "ITER $i load=$load judge=$($judge.status) status=$($iteration.status)"
     }
     catch {
         $iterErrorMsg = "exception in iteration: $($_.Exception.Message)"
@@ -187,12 +302,48 @@ for ($i = 1; $i -le $Iterations; $i++) {
                 build     = $buildResult
                 load      = 'error'
                 judge     = @{ status = 'error'; reason = $errReason }
+                qualified = $false
                 reset     = $reset
                 evidence  = $iterDir
                 status    = 'error'
             }
-            ($errIteration | ConvertTo-Json -Depth 4) | Set-Content -LiteralPath (Join-Path $iterDir 'iteration.json') -Encoding UTF8
+            ($errIteration | ConvertTo-Json -Depth 6) | Set-Content -LiteralPath (Join-Path $iterDir 'iteration.json') -Encoding UTF8
+            $round = [ordered]@{
+                iteration    = $i
+                qualified    = $false
+                judge_status = 'error'
+                gates        = @()
+                evidence     = $iterDir
+                status       = 'fail'
+            }
         }
     }
+
+    # 10) record round + success criterion (always runs after try/finally)
+    if ($null -ne $round) { $rounds += $round }
+    $consecutiveQualified = if ($round -and $round.qualified) { $consecutiveQualified + 1 } else { 0 }
+    $taskHit = $false
+    if ($stopWhenKind -eq 'first_pass') { $taskHit = [bool]$round.qualified }
+    elseif ($stopWhenKind -eq 'consecutive_pass') { $taskHit = ($consecutiveQualified -ge $stopWhenN) }
+    if ($taskHit) { $earlySuccess = $true; break }
+}
+
+# final task status: early success wins; 'iterations' mode succeeds on a qualified last round
+$taskStatus = 'fail'
+if ($earlySuccess) { $taskStatus = 'success' }
+elseif ($stopWhenKind -eq 'iterations' -and $rounds.Count -gt 0 -and $rounds[-1].qualified) {
+    $taskStatus = 'success'
+}
+
+if (-not $DryRun) {
+    Write-Output ("TASK_" + $taskStatus.ToUpper())
+    $result = [ordered]@{
+        tool            = 'stm32-debug-loop'
+        task_status     = $taskStatus
+        criterion       = $stopWhen
+        iterations_run  = $rounds.Count
+        rounds          = $rounds
+    }
+    ($result | ConvertTo-Json -Depth 6) | Set-Content -LiteralPath (Join-Path $OutputDir 'result.json') -Encoding UTF8
 }
 Write-Output 'LOOP_DONE'

@@ -35,4 +35,13 @@
     reset = @{
         method = 'stlink_hard_reset'             # stlink_hard_reset | none（server_reset 暂未实现）
     }
+
+    # 证据门：全部通过该轮才算"合格 pass"（judge=pass 之外的可选硬件证据）
+    evidence_check = @(
+        @{ type = 'register_read'; address = '0x42000000'; width = 32; mask = 0x400; expect = 0x400; label = '示例：读某寄存器' }
+    )
+
+    loop = @{
+        stop_when = 'consecutive_pass:2'   # first_pass | consecutive_pass:<N> | iterations
+    }
 }

@@ -32,4 +32,12 @@
     reset = @{
         method = 'stlink_hard_reset'
     }
+
+    evidence_check = @(
+        @{ type = 'serial_regex'; expected = '请输入数据|回车键结束'; fail = 'HardFault|ASSERT'; label = '串口打印确认' }
+    )
+
+    loop = @{
+        stop_when = 'consecutive_pass:2'
+    }
 }
