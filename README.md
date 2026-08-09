@@ -3,7 +3,9 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 通用 STM32 自主调试循环工具（[Apache-2.0](LICENSE)）。任何 ST-Link + GDB server 的 STM32 板都能跑通：
-**检查 BOOT → 编译 → GDB server → gdb load/run → 串口正则判定 → 复位 → 循环**，每阶段收集可核验证据。
+**检查 BOOT → 编译 → GDB server → gdb load/run → 证据门判定 → 复位 → 循环**，每阶段收集可核验证据。
+证据门支持：串口正则（`serial_regex`）、ST-Link 读寄存器（`register_read`）、**内存快照（`memory_dump`，
+把 SRAM/外设区 dump 成 `.bin` + SHA256 指纹，可带 per-region 期望断言）**、主机侧文件检查（`file_check`）。
 
 > 完整使用说明与换板子指南见 [docs/usage-guide.zh-CN.md](docs/usage-guide.zh-CN.md)。
 
@@ -43,8 +45,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run_debug_loop.ps1 -
 ## 证据与输出
 
 每轮 `logs/iteration-<n>/`：build.log / gdb-server.log / gdb-load.log / serial.raw /
-serial.txt / serial.json / iteration.json / reset.log。`serial.raw` 是不可改写的原始证据。
-规则见 `docs/stm32n6-n647-sop.zh-CN.md`。
+serial.txt / serial.json / iteration.json / reset.log；配置了 `memory_dump` 门时另有
+`memory-<label>.bin` 内存快照（带 SHA256 指纹，记录在 iteration.json 的 `dump_files`）。
+`serial.raw` 与 `memory-*.bin` 都是不可改写的原始证据。规则见 `docs/stm32n6-n647-sop.zh-CN.md`。
 
 ## Vendored 脚本
 

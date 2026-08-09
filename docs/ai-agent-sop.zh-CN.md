@@ -12,7 +12,7 @@
 
 ## 1.2 任务完成判定（如何知道做完了）
 1. **先定完成标准**：任务含糊时先向使用者澄清"什么叫完成"（串口有特征输出？连续几轮稳定？某个寄存器/GPIO 状态？），不许猜。
-2. **翻译成证据门**：把标准映射到 config 的 `evidence_check`（`serial_regex` 串口特征 / `register_read` ST-Link 读寄存器）与 `loop.stop_when`（如 `consecutive_pass:2`）。
+2. **翻译成证据门**：把标准映射到 config 的 `evidence_check`（`serial_regex` 串口特征 / `register_read` ST-Link 读寄存器 / `memory_dump` 内存快照（`.bin` + SHA256 指纹，可带 per-region 期望断言）/ `file_check` 主机侧文件）与 `loop.stop_when`（如 `consecutive_pass:2`）。
 3. **逐条对照证据评估**：一轮 `qualified` = 主判定 pass **且所有证据门通过**；连续 K 轮合格（每轮间有复位）才 `TASK_SUCCESS`。
 4. **如实报告**：`TASK_SUCCESS` 必须附 `logs/result.json` 与每轮证据路径；未达标报 `TASK_FAIL` + 诊断；`completed_unverified` 不得写成成功。
 - 工具给出的确定性完成信号：`TASK_SUCCESS` / `TASK_FAIL` + `result.json`（含每轮命中的证据门）。AI 不在此之外虚报完成。
@@ -42,6 +42,6 @@ BOOT1/BOOT0 状态表、0x400 向量表偏移、`freq` 擦除坑、server 无持
 | 类别 | 动作 | 处理 |
 |---|---|---|
 | 主机只读 | 列 COM、`-DryRun`、读证据日志 | 可直接执行 |
-| 目标诊断 | load/run、串口采集、寄存器读 | 循环脚本范围内可执行 |
+| 目标诊断 | load/run、串口采集、寄存器读、内存快照读（memory_dump：ST-Link / gdb 读内存写 `.bin`） | 循环脚本范围内可执行 |
 | 目标控制 | 复位（-hardRst） | config 声明方法内可执行 |
 | 破坏性 | flash/erase/任意 CLI 参数 | 需用户显式批准 |
