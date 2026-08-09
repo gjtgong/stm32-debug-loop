@@ -37,6 +37,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run_debug_loop.ps1 -
    需要 BOM；否则中文 expected_regex 变乱码、静默不匹配）。
 4. 用 `-DryRun` 校验，再上真机。
 
+### memory_dump 换板说明（机制通用，区域要改）
+
+`memory_dump` 内存快照**与板子型号无关**——任何 ST-Link + gdb server 的 STM32 都能用
+（ST-Link 读内存 / gdb `x/` 读内存是通用能力，真机验证过）。换板只需改 config 里的
+`region.start`：填这颗 MCU 的**可读内存地址**（SRAM 基址每颗芯片不同，如 N6 是 `0x34000000`、
+普通 F1/F4 是 `0x20000000` 起；不确定就先 `stlink_debug.ps1 -Action ReadMemory` 探一下）。
+`length` ≤ 1MB，`width` 8/16/32。详见 `docs/usage-guide.zh-CN.md` §二。
+
 ## AI 自主运行规范
 
 由 Claude/Codex 自主驱动循环时，必须遵守 `docs/ai-agent-sop.zh-CN.md`：证据即状态、

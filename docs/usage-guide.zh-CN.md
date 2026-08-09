@@ -114,6 +114,25 @@ evidence_check = @(
 - 配了 `project.steady_state` 时在 gdb 停点确定性 dump；没配则用 ST-Link 读运行后现场。
 - **注意**：多个 `memory_dump` 门必须用不同的 `label`，否则 `.bin` 文件名会互相覆盖；`timeout_sec` 上限 600（stlink_debug 的 ValidateRange），超大会被拒绝。
 
+**memory_dump 换板要点（真机验证，机制跨板通用）**：
+
+- ✅ **与板子型号无关**：ST-Link 读内存 / gdb `x/` 读内存是通用能力，任何 ST-Link + gdb server 的
+  STM32 都能跑。`-Count` 单位是字节、`x/` + 主机端转二进制方案，都是跨板通用行为（STM32_Programmer_CLI
+  v2.22.0 / GNU gdb 10.1 实测）。
+- ⚠️ **`region.start` 必须换成这颗 MCU 的可读地址**：SRAM 基址每颗芯片不同——N6 内部 SRAM 是
+  `0x34000000`，普通 F1/F4 SRAM 是 `0x20000000` 起、内部 flash 是 `0x08000000` 起。不确定就先探：
+  ```powershell
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts\stlink_debug.ps1 `
+    -Action ReadMemory -Address 0x20000000 -Count 16 -Width 32
+  ```
+  能读到再用。
+- ⚠️ **选稳定、已初始化的区域做断言**：复位/未初始化状态下部分区域不可读（如 N6 在 reset 时 SRAM
+  未时钟使能，gdb 读会 `Cannot access memory`，ST-Link CLI 在 HOTPLUG 下仍可读）。expect 值要选
+  运行中不变的位置（如向量表 SP）；运行中会变的地方不适合。
+- ⚠️ **gdb `dump binary memory` 在 GNU Arm Embedded Toolchain 10.1 的 Windows 上有 bug**
+  （`Failed to open ... Invalid argument`），本工具已内置改用 `x/` + 主机端转换规避，跨平台通用；
+  你在 Linux 用新版 gdb 时 `dump` 本可用，本工具的 `x/` 方案仍然有效，无需改 config。
+
 成功标准命中时循环停止并输出 **`TASK_SUCCESS`** + 写 `logs/result.json`（每轮命中的证据门、证据路径）；跑满未达标输出 `TASK_FAIL`。判定完全由 AI 通过证据门自验，无需人工目视。
 
 **3. 怎么确定 `vector_table_address`（最重要）**
