@@ -109,7 +109,9 @@ function New-GdbLoadScript {
         [Parameter(Mandatory=$true)][string]$TemplatePath,
         [Parameter(Mandatory=$true)][string]$OutputPath,
         [string]$SteadyState = '',
-        [object[]]$RegisterGates = @()
+        [object[]]$RegisterGates = @(),
+        [object[]]$DumpGates = @(),
+        [string]$DumpDir = ''
     )
     $template = Get-Content -Raw -LiteralPath $TemplatePath
     # gdb's command-line parser treats backslashes as escape sequences, so a
@@ -136,13 +138,38 @@ function New-GdbLoadScript {
         }
         $regReads = ($lines -join "`n")
     }
+    # memory_dump: one `dump binary memory` per region, executed at the same
+    # steady-state halt (binary .bin written directly by gdb).
+    $dumpCmds = ''
+    if (-not [string]::IsNullOrWhiteSpace($DumpDir) -and $DumpGates.Count -gt 0) {
+        $cmds = foreach ($g in $DumpGates) {
+            if (-not ($g -is [hashtable]) -or -not $g.ContainsKey('type') -or $g.type -ne 'memory_dump' -or -not $g.ContainsKey('region')) { continue }
+            $regions = @($g.region)
+            for ($n = 0; $n -lt $regions.Count; $n++) {
+                $r = $regions[$n]
+                $start = ConvertTo-HexValue $r.start
+                $end = $start + (ConvertTo-HexValue $r.length)
+                $file = New-MemoryDumpFilePath -Dir $DumpDir -Gate $g -RegionIndex $n -RegionCount $regions.Count
+                # gdb filename: forward slashes, double-quoted (spaces must parse);
+                # embedded double quotes escaped.
+                $posix = ($file -replace '\\', '/') -replace '"', '\"'
+                "dump binary memory `"$posix`" 0x{0:X} 0x{1:X}" -f $start, $end
+            }
+        }
+        $dumpCmds = ($cmds -join "`n")
+    }
+    # reads and dumps share the halted steady-state window
+    $readsAndDump = $regReads
+    if (-not [string]::IsNullOrEmpty($dumpCmds)) {
+        $readsAndDump = if ([string]::IsNullOrEmpty($regReads)) { $dumpCmds } else { $regReads + "`n" + $dumpCmds }
+    }
 
     $script = $template.
         Replace('{{ELF}}', $elf).
         Replace('{{PORT}}', [string]$Config.target.gdb_port).
         Replace('{{VECTOR}}', $Config.project.vector_table_address).
         Replace('{{STEADY_STATE_BLOCK}}', $steadyBlock).
-        Replace('{{REG_READS}}', $regReads)
+        Replace('{{REG_READS}}', $readsAndDump)
     # UTF-8 without BOM: Set-Content -Encoding UTF8 on Windows PowerShell 5.1
     # prepends a BOM, which makes gdb -batch -x <script> fail on line 1.
     [System.IO.File]::WriteAllText($OutputPath, $script)

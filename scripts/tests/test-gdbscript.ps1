@@ -36,4 +36,28 @@ Assert-Contains $ssText2 'x/bx 0x42000004' '8-bit register read -> x/bx'
 Remove-Item -LiteralPath $ssOut2 -Force
 
 Remove-Item -LiteralPath $out -Force
+
+# memory_dump gates: dump binary memory commands injected at the steady-state halt
+$dmOut = Join-Path $PSScriptRoot 'tmp-load-dump.gdb'
+New-GdbLoadScript -Config $cfg -TemplatePath (Join-Path $PSScriptRoot '..\gdb_load.gdb.tmpl') -OutputPath $dmOut `
+    -SteadyState 'app_ready' `
+    -DumpGates @(@{type='memory_dump';label='dma';region=@(@{start='0x24000000';length=0x1000;width=32})}) `
+    -DumpDir $PSScriptRoot
+$dmText = Get-Content -Raw -LiteralPath $dmOut
+Assert-Contains $dmText 'dump binary memory "C:/' 'dump binary memory emitted with forward-slash path'
+Assert-Contains $dmText 'memory-dma.bin" 0x24000000 0x24001000' 'single region file + exclusive end address'
+Assert-True ($dmText -notmatch [regex]::Escape('\\')) 'no backslashes in dump path'
+Remove-Item -LiteralPath $dmOut -Force
+
+# multi-region: numbered files, per-region ranges
+$dmOut2 = Join-Path $PSScriptRoot 'tmp-load-dump2.gdb'
+New-GdbLoadScript -Config $cfg -TemplatePath (Join-Path $PSScriptRoot '..\gdb_load.gdb.tmpl') -OutputPath $dmOut2 `
+    -SteadyState 'app_ready' `
+    -DumpGates @(@{type='memory_dump';label='dma';region=@(@{start='0x24000000';length=0x100;width=32},@{start='0x24000100';length=0x100;width=32})}) `
+    -DumpDir $PSScriptRoot
+$dmText2 = Get-Content -Raw -LiteralPath $dmOut2
+Assert-Contains $dmText2 'memory-dma-0.bin" 0x24000000 0x24000100' 'region 0 dump range'
+Assert-Contains $dmText2 'memory-dma-1.bin" 0x24000100 0x24000200' 'region 1 dump range'
+Remove-Item -LiteralPath $dmOut2 -Force
+
 Complete-Test 'TEST-GDBSCRIPT'
