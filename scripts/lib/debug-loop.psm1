@@ -378,6 +378,7 @@ function Test-MemoryExpectGate {
         }
         $offset = [int](ConvertTo-HexValue $e.offset)
         $expected = ConvertTo-HexValue $e.value
+        $expected = $expected -band 0xFFFFFFFFL   # normalize: config hex literals may parse as negative Int32 on PS 5.1
         $mask = if ($e.ContainsKey('mask')) { ConvertTo-HexValue $e.mask } else { 0xFFFFFFFF }
         $actual = Read-WordAtOffset -Bytes $Bytes -Offset $offset -Width 32
         if ($null -eq $actual) {

@@ -51,6 +51,8 @@ Assert-True ($null -eq (Read-WordAtOffset -Bytes $le -Offset -1 -Width 8)) 'nega
 
 # --- Test-MemoryExpectGate ---
 $gateBytes = [byte[]]@(0xEF, 0xBE, 0xAD, 0xDE, 0x44, 0x33, 0x22, 0x11)
+$eg0 = Test-MemoryExpectGate -Bytes $gateBytes -Expect @( @{ offset = 0x0; value = 0xDEADBEEF } )
+Assert-True $eg0.pass 'negative-Int32 expected value (PS 5.1) normalized to 32-bit'
 $eg1 = Test-MemoryExpectGate -Bytes $gateBytes -Expect @( @{ offset = 0x0; value = 0xDEADBEEFL } )
 Assert-True $eg1.pass 'expect single word match passes'
 $eg2 = Test-MemoryExpectGate -Bytes $gateBytes -Expect @( @{ offset = 0x4; value = 0x11223344 } )
