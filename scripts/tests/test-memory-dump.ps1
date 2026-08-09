@@ -49,4 +49,22 @@ Assert-True ((Read-WordAtOffset -Bytes $le -Offset 0 -Width 8) -eq 0xEF) 'read 8
 Assert-True ($null -eq (Read-WordAtOffset -Bytes $le -Offset 3 -Width 32)) 'out-of-bounds -> null'
 Assert-True ($null -eq (Read-WordAtOffset -Bytes $le -Offset -1 -Width 8)) 'negative offset -> null'
 
+# --- Test-MemoryExpectGate ---
+$gateBytes = [byte[]]@(0xEF, 0xBE, 0xAD, 0xDE, 0x44, 0x33, 0x22, 0x11)
+$eg1 = Test-MemoryExpectGate -Bytes $gateBytes -Expect @( @{ offset = 0x0; value = 0xDEADBEEFL } )
+Assert-True $eg1.pass 'expect single word match passes'
+$eg2 = Test-MemoryExpectGate -Bytes $gateBytes -Expect @( @{ offset = 0x4; value = 0x11223344 } )
+Assert-True $eg2.pass 'expect offset-4 word match passes'
+$eg3 = Test-MemoryExpectGate -Bytes $gateBytes -Expect @( @{ offset = 0x4; value = 0x11223300; mask = 0xFFFFFF00L } )
+Assert-True $eg3.pass 'masked expect passes'
+$eg4 = Test-MemoryExpectGate -Bytes $gateBytes -Expect @( @{ offset = 0x4; value = 0x99999999L } )
+Assert-True (-not $eg4.pass) 'mismatch fails'
+Assert-Contains $eg4.detail '0x11223344' 'mismatch detail carries actual value'
+$eg5 = Test-MemoryExpectGate -Bytes $gateBytes -Expect @( @{ offset = 100; value = 0x1 } )
+Assert-True (-not $eg5.pass) 'out-of-range offset fails'
+$eg6 = Test-MemoryExpectGate -Bytes $gateBytes -Expect @( @{ offset = 0x0; value = 0xDEADBEEFL }, @{ offset = 0x4; value = 0x11223344 } )
+Assert-True $eg6.pass 'multiple expectations all pass'
+$eg7 = Test-MemoryExpectGate -Bytes $gateBytes -Expect @()
+Assert-True $eg7.pass 'empty expect always passes'
+
 Complete-Test 'TEST-MEMORY-DUMP'

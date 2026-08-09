@@ -363,4 +363,32 @@ function Read-WordAtOffset {
     return $result
 }
 
-Export-ModuleMember -Function Read-BoardConfig, Test-BoardConfig, Resolve-GdbServerExe, Resolve-GdbExe, New-GdbLoadScript, Invoke-GdbLoad, ConvertTo-HexValue, Get-Stm32ReadValue, Test-MaskGate, Test-RangeGate, Test-FileCheckGate, Get-TrailingConsecutiveCount, Get-SerialEvidenceMeta, ConvertTo-Stm32BinaryDump, Read-WordAtOffset
+function Test-MemoryExpectGate {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)][byte[]]$Bytes,
+        [object[]]$Expect
+    )
+    if ($null -eq $Expect -or @($Expect).Count -eq 0) {
+        return [ordered]@{ pass = $true; detail = 'no expectations' }
+    }
+    foreach ($e in @($Expect)) {
+        if (-not $e.ContainsKey('offset') -or -not $e.ContainsKey('value')) {
+            return [ordered]@{ pass = $false; detail = 'expect missing offset/value' }
+        }
+        $offset = [int](ConvertTo-HexValue $e.offset)
+        $expected = ConvertTo-HexValue $e.value
+        $mask = if ($e.ContainsKey('mask')) { ConvertTo-HexValue $e.mask } else { 0xFFFFFFFF }
+        $actual = Read-WordAtOffset -Bytes $Bytes -Offset $offset -Width 32
+        if ($null -eq $actual) {
+            return [ordered]@{ pass = $false; detail = ('offset 0x{0:X} out of range' -f $offset) }
+        }
+        $masked = $actual -band $mask
+        if ($masked -ne $expected) {
+            return [ordered]@{ pass = $false; detail = ('0x{0:X} (mask 0x{1:X}) != 0x{2:X}' -f $actual, $mask, $expected) }
+        }
+    }
+    return [ordered]@{ pass = $true; detail = 'all expectations matched' }
+}
+
+Export-ModuleMember -Function Read-BoardConfig, Test-BoardConfig, Resolve-GdbServerExe, Resolve-GdbExe, New-GdbLoadScript, Invoke-GdbLoad, ConvertTo-HexValue, Get-Stm32ReadValue, Test-MaskGate, Test-RangeGate, Test-FileCheckGate, Get-TrailingConsecutiveCount, Get-SerialEvidenceMeta, ConvertTo-Stm32BinaryDump, Read-WordAtOffset, Test-MemoryExpectGate
