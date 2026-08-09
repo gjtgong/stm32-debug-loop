@@ -44,7 +44,7 @@ New-GdbLoadScript -Config $cfg -TemplatePath (Join-Path $PSScriptRoot '..\gdb_lo
     -DumpGates @(@{type='memory_dump';label='dma';region=@(@{start='0x24000000';length=0x1000;width=32})}) `
     -DumpDir $PSScriptRoot
 $dmText = Get-Content -Raw -LiteralPath $dmOut
-Assert-Contains $dmText 'dump binary memory "C:/' 'dump binary memory emitted with forward-slash path'
+Assert-Contains $dmText 'dump binary memory "' 'dump binary memory command emitted'
 Assert-Contains $dmText 'memory-dma.bin" 0x24000000 0x24001000' 'single region file + exclusive end address'
 Assert-True ($dmText -notmatch [regex]::Escape('\\')) 'no backslashes in dump path'
 Remove-Item -LiteralPath $dmOut -Force
@@ -59,5 +59,17 @@ $dmText2 = Get-Content -Raw -LiteralPath $dmOut2
 Assert-Contains $dmText2 'memory-dma-0.bin" 0x24000000 0x24000100' 'region 0 dump range'
 Assert-Contains $dmText2 'memory-dma-1.bin" 0x24000100 0x24000200' 'region 1 dump range'
 Remove-Item -LiteralPath $dmOut2 -Force
+
+# combined register reads + memory dumps share the halted steady-state window
+$dmOut3 = Join-Path $PSScriptRoot 'tmp-load-dump3.gdb'
+New-GdbLoadScript -Config $cfg -TemplatePath (Join-Path $PSScriptRoot '..\gdb_load.gdb.tmpl') -OutputPath $dmOut3 `
+    -SteadyState 'app_ready' `
+    -RegisterGates @(@{type='register_read';address='0x42000000';width=32;mask=0x400;expect=0x400}) `
+    -DumpGates @(@{type='memory_dump';label='dma';region=@(@{start='0x24000000';length=0x100;width=32})}) `
+    -DumpDir $PSScriptRoot
+$dmText3 = Get-Content -Raw -LiteralPath $dmOut3
+Assert-Contains $dmText3 'x/wx 0x42000000' 'register read present in combined script'
+Assert-Contains $dmText3 'memory-dma.bin" 0x24000000 0x24000100' 'dump present after register reads in combined script'
+Remove-Item -LiteralPath $dmOut3 -Force
 
 Complete-Test 'TEST-GDBSCRIPT'

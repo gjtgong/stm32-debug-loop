@@ -141,7 +141,7 @@ function New-GdbLoadScript {
     # memory_dump: one `dump binary memory` per region, executed at the same
     # steady-state halt (binary .bin written directly by gdb).
     $dumpCmds = ''
-    if (-not [string]::IsNullOrWhiteSpace($DumpDir) -and $DumpGates.Count -gt 0) {
+    if ($steadyBlock -and -not [string]::IsNullOrWhiteSpace($DumpDir) -and $DumpGates.Count -gt 0) {
         $cmds = foreach ($g in $DumpGates) {
             if (-not ($g -is [hashtable]) -or -not $g.ContainsKey('type') -or $g.type -ne 'memory_dump' -or -not $g.ContainsKey('region')) { continue }
             $regions = @($g.region)
