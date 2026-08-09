@@ -81,15 +81,19 @@ evidence_check = @(
 
 ### 4.1 steady-state 路径（确定性）
 - `New-GdbLoadScript` 扩展：当存在 `memory_dump` gate 且 `useSteadyState` 为真时，
-  在 gdb 脚本的 `{{REG_READS}}` 之后追加每条 region 的 dump 命令：
+  在 gdb 脚本的 `{{REG_READS}}` 之后追加每条 region 的 **examine 命令**：
   ```
-  dump binary memory "C:/abs/path/memory-label-0.bin" 0x24000000 0x24001000
+  x/1024wx 0x24000000        # region { start=0x24000000; length=0x1000; width=32 }
   ```
-  （`dump binary memory FILE START END`，END 为排他上限 = `start + length`。）
-- 路径用正斜杠 + **双引号包裹**（gdb 文件名转义，同现有 `file "{{ELF}}"` 的引号风格；
-  路径含空格也必须能解析）。生成时把文件名里的 `"` 替换为 `\"`。
-- 每 region 一个文件，文件名在循环里生成传入（`New-GdbLoadScript` 增加 `-DumpFiles` 参数）。
-- 读取发生在 gdb 仍持有目标、停在停点的时刻 → 确定、无 ST-Link 竞争、二进制原生。
+  `x/<N><sz>x <start>`：N = `Get-Stm32ReadCount -Length length -Width width` ÷ (width/8) 个单元，
+  sz 按 width 映射（w/h/b）。gdb 在停点把内存以 `0x<addr> <symbol>?:\t<values>` 文本打印到 stdout，
+  由循环捕获进 `gdb-load.log`。
+- ⚠️ **为什么不用 `dump binary memory`**：GNU Arm Embedded Toolchain 10.1 的 gdb 在 Windows 上
+  `dump` 命令**无法创建输出文件**（`Failed to open ...: Invalid argument.`，EINVAL，真机验证；
+  同版本 `set logging` 写文件正常）。改用 `x/` + 主机端转换可跨平台工作。
+- **主机端转换**：step 8 的 steady-state 分支读取 `gdb-load.log`，用 `ConvertTo-Stm32BinaryDump`
+  转成小端二进制写 `.bin`（该函数正则已兼容 gdb 的 `<symbol>` 注释行）。与 ST-Link 路径共用同一转换。
+- 读取发生在 gdb 仍持有目标、停在停点的时刻 → 确定、无 ST-Link 竞争。
 
 ### 4.2 ST-Link 路径（post-run/pre-reset）
 - 复用 step 7 已停 server 的时机（`run_debug_loop.ps1:206-208`），在 step 8 的 gate 循环内，

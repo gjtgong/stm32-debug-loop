@@ -110,8 +110,7 @@ function New-GdbLoadScript {
         [Parameter(Mandatory=$true)][string]$OutputPath,
         [string]$SteadyState = '',
         [object[]]$RegisterGates = @(),
-        [object[]]$DumpGates = @(),
-        [string]$DumpDir = ''
+        [object[]]$DumpGates = @()
     )
     $template = Get-Content -Raw -LiteralPath $TemplatePath
     # gdb's command-line parser treats backslashes as escape sequences, so a
@@ -138,22 +137,27 @@ function New-GdbLoadScript {
         }
         $regReads = ($lines -join "`n")
     }
-    # memory_dump: one `dump binary memory` per region, executed at the same
-    # steady-state halt (binary .bin written directly by gdb).
+    # memory_dump via gdb: `dump binary memory` cannot create output files on GNU Arm
+    # Embedded Toolchain 10.1 for Windows (fopen fails with EINVAL — real-HW verified).
+    # Emit one `x/<N><w> <start>` per region instead: gdb prints the words to stdout,
+    # which the loop captures and converts to a .bin on the host with
+    # ConvertTo-Stm32BinaryDump (its regex handles gdb's "<symbol>" annotations).
     $dumpCmds = ''
-    if ($steadyBlock -and -not [string]::IsNullOrWhiteSpace($DumpDir) -and $DumpGates.Count -gt 0) {
+    if ($steadyBlock -and $DumpGates.Count -gt 0) {
         $cmds = foreach ($g in $DumpGates) {
             if (-not ($g -is [hashtable]) -or -not $g.ContainsKey('type') -or $g.type -ne 'memory_dump' -or -not $g.ContainsKey('region')) { continue }
             $regions = @($g.region)
             for ($n = 0; $n -lt $regions.Count; $n++) {
                 $r = $regions[$n]
                 $start = ConvertTo-HexValue $r.start
-                $end = $start + (ConvertTo-HexValue $r.length)
-                $file = New-MemoryDumpFilePath -Dir $DumpDir -Gate $g -RegionIndex $n -RegionCount $regions.Count
-                # gdb filename: forward slashes, double-quoted (spaces must parse);
-                # embedded double quotes escaped.
-                $posix = ($file -replace '\\', '/') -replace '"', '\"'
-                "dump binary memory `"$posix`" 0x{0:X} 0x{1:X}" -f $start, $end
+                $len = ConvertTo-HexValue $r.length
+                $width = if ($r.ContainsKey('width')) { [int]$r.width } else { 32 }
+                $widthBytes = [int]($width / 8)
+                $count = Get-Stm32ReadCount -Length $len -Width $width   # bytes, rounded to whole units
+                $nwords = [long]($count / $widthBytes)
+                $sz = switch ($width) { 8 { 'b' } 16 { 'h' } default { 'w' } }
+                # gdb examine with count: x/<N><size>x <addr>
+                "x/$nwords${sz}x 0x{0:X}" -f $start
             }
         }
         $dumpCmds = ($cmds -join "`n")
@@ -351,7 +355,9 @@ function ConvertTo-Stm32BinaryDump {
     $bytes = New-Object byte[] $Length
     $covered = New-Object bool[] $Length
     foreach ($line in ($Text -split "`r?`n")) {
-        if ($line -match '^\s*(0x[0-9A-Fa-f]+)\s*:\s*((?:(?:0x)?[0-9A-Fa-f]+[\s,]*)+)') {
+        # Optional " <symbol>" annotation: gdb x/ prints "0x<addr> <sym+off>:" when the
+        # address is a known symbol (STM32_Programmer_CLI lines never have it).
+        if ($line -match '^\s*(0x[0-9A-Fa-f]+)(?:\s+<[^>]*>)?\s*:\s*((?:(?:0x)?[0-9A-Fa-f]+[\s,]*)+)') {
             $base = [Convert]::ToInt64($matches[1], 16)
             $values = @($matches[2] -split '[\s,]+' | Where-Object { $_ -ne '' })
             for ($i = 0; $i -lt $values.Count; $i++) {

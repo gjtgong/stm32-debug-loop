@@ -479,6 +479,12 @@ Remove-Item -LiteralPath $dmOut2 -Force
 Run: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/tests/test-gdbscript.ps1`
 Expected: FAIL——脚本里没有 `dump binary memory`（`Assert-Contains` 报 missing）。
 
+> **真机修正（2026-08-09）**：`dump binary memory` 在 GNU Arm Embedded Toolchain 10.1 的
+> Windows gdb 上无法创建输出文件（EINVAL，真机验证）。Step 3 实际实现改为：dump 段生成
+> `x/<N><sz>x <start>` examine 命令（N 由 `Get-Stm32ReadCount` 换算成字数），去掉 `-DumpDir` 参数；
+> step 8 steady-state 分支改为解析 `gdb-load.log` 文本 → `ConvertTo-Stm32BinaryDump` → 主机端写 `.bin`。
+> 见 `docs/specs/2026-08-09-memory-dump-design.md` §4.1。
+
 - [ ] **Step 3: 改造 `New-GdbLoadScript`**
 
 把 `debug-loop.psm1` 里整个 `New-GdbLoadScript` 函数体替换为（新增 `-DumpGates`/`-DumpDir` 参数 + dump 命令生成 + 合并到 `{{REG_READS}}` 位置）：

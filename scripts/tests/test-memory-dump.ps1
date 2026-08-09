@@ -69,6 +69,13 @@ Assert-True $eg6.pass 'multiple expectations all pass'
 $eg7 = Test-MemoryExpectGate -Bytes $gateBytes -Expect @()
 Assert-True $eg7.pass 'empty expect always passes'
 
+# gdb x/ examine output with <symbol> annotations (real-HW format) must parse:
+# gdb prints "0x<addr> <symbol+off>:\t<values>" on lines whose address is a known symbol.
+$gdbAnno = "0x34000000: 0x03d09000 0x00000001 0x00000010 0x82443865`n0x34000010 <vec+16>: 0xdeadbeef 0x11223344 0x55667788 0x99aabbcc"
+$gdbAnnoBin = ConvertTo-Stm32BinaryDump -Text $gdbAnno -StartAddress 0x34000000 -Length 0x20 -Width 32
+Assert-True ($null -ne $gdbAnnoBin) 'gdb <symbol> annotation line parses (not skipped)'
+Assert-True (($gdbAnnoBin[16] -eq 0xEF) -and ($gdbAnnoBin[17] -eq 0xBE) -and ($gdbAnnoBin[18] -eq 0xAD) -and ($gdbAnnoBin[19] -eq 0xDE)) 'annotated line 0xDEADBEEF -> EF BE AD DE'
+
 # --- Get-Stm32ReadCount: STM32_Programmer_CLI -r<width> count is in BYTES (verified on real HW) ---
 # width 32: 4096 bytes stays 4096 bytes; 6 bytes rounds up to a full 4-byte word (8)
 Assert-True ((Get-Stm32ReadCount -Length 4096 -Width 32) -eq 4096) 'width-32 byte count is bytes'

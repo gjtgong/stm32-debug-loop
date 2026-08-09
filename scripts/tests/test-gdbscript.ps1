@@ -37,27 +37,25 @@ Remove-Item -LiteralPath $ssOut2 -Force
 
 Remove-Item -LiteralPath $out -Force
 
-# memory_dump gates: dump binary memory commands injected at the steady-state halt
+# memory_dump gates: gdb x/<N>wx examine commands injected at the steady-state halt
+# (gdb `dump binary memory` cannot create files on GNU Arm Embedded Toolchain 10.1 for
+# Windows — real-HW verified — so the loop captures x/ stdout and converts on the host.)
 $dmOut = Join-Path $PSScriptRoot 'tmp-load-dump.gdb'
 New-GdbLoadScript -Config $cfg -TemplatePath (Join-Path $PSScriptRoot '..\gdb_load.gdb.tmpl') -OutputPath $dmOut `
     -SteadyState 'app_ready' `
-    -DumpGates @(@{type='memory_dump';label='dma';region=@(@{start='0x24000000';length=0x1000;width=32})}) `
-    -DumpDir $PSScriptRoot
+    -DumpGates @(@{type='memory_dump';label='dma';region=@(@{start='0x24000000';length=0x1000;width=32})})
 $dmText = Get-Content -Raw -LiteralPath $dmOut
-Assert-Contains $dmText 'dump binary memory "' 'dump binary memory command emitted'
-Assert-Contains $dmText 'memory-dma.bin" 0x24000000 0x24001000' 'single region file + exclusive end address'
-Assert-True ($dmText -notmatch [regex]::Escape('\\')) 'no backslashes in dump path'
+Assert-Contains $dmText 'x/1024wx 0x24000000' 'region 0x1000 @ width 32 -> x/1024wx'
 Remove-Item -LiteralPath $dmOut -Force
 
-# multi-region: numbered files, per-region ranges
+# multi-region: one examine per region
 $dmOut2 = Join-Path $PSScriptRoot 'tmp-load-dump2.gdb'
 New-GdbLoadScript -Config $cfg -TemplatePath (Join-Path $PSScriptRoot '..\gdb_load.gdb.tmpl') -OutputPath $dmOut2 `
     -SteadyState 'app_ready' `
-    -DumpGates @(@{type='memory_dump';label='dma';region=@(@{start='0x24000000';length=0x100;width=32},@{start='0x24000100';length=0x100;width=32})}) `
-    -DumpDir $PSScriptRoot
+    -DumpGates @(@{type='memory_dump';label='dma';region=@(@{start='0x24000000';length=0x100;width=32},@{start='0x24000100';length=0x100;width=32})})
 $dmText2 = Get-Content -Raw -LiteralPath $dmOut2
-Assert-Contains $dmText2 'memory-dma-0.bin" 0x24000000 0x24000100' 'region 0 dump range'
-Assert-Contains $dmText2 'memory-dma-1.bin" 0x24000100 0x24000200' 'region 1 dump range'
+Assert-Contains $dmText2 'x/64wx 0x24000000' 'region 0 examine'
+Assert-Contains $dmText2 'x/64wx 0x24000100' 'region 1 examine'
 Remove-Item -LiteralPath $dmOut2 -Force
 
 # combined register reads + memory dumps share the halted steady-state window
@@ -65,11 +63,10 @@ $dmOut3 = Join-Path $PSScriptRoot 'tmp-load-dump3.gdb'
 New-GdbLoadScript -Config $cfg -TemplatePath (Join-Path $PSScriptRoot '..\gdb_load.gdb.tmpl') -OutputPath $dmOut3 `
     -SteadyState 'app_ready' `
     -RegisterGates @(@{type='register_read';address='0x42000000';width=32;mask=0x400;expect=0x400}) `
-    -DumpGates @(@{type='memory_dump';label='dma';region=@(@{start='0x24000000';length=0x100;width=32})}) `
-    -DumpDir $PSScriptRoot
+    -DumpGates @(@{type='memory_dump';label='dma';region=@(@{start='0x24000000';length=0x100;width=32})})
 $dmText3 = Get-Content -Raw -LiteralPath $dmOut3
 Assert-Contains $dmText3 'x/wx 0x42000000' 'register read present in combined script'
-Assert-Contains $dmText3 'memory-dma.bin" 0x24000000 0x24000100' 'dump present after register reads in combined script'
+Assert-Contains $dmText3 'x/64wx 0x24000000' 'dump examine present after register reads in combined script'
 Remove-Item -LiteralPath $dmOut3 -Force
 
 Complete-Test 'TEST-GDBSCRIPT'

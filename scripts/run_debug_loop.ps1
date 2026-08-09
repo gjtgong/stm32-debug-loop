@@ -147,7 +147,7 @@ for ($i = 1; $i -le $Iterations; $i++) {
             $gdbLog = Join-Path $iterDir 'gdb-load.log'
             if ($useSteadyState) {
                 New-GdbLoadScript -Config $cfg -TemplatePath $gdbTmpl -OutputPath $gdbScript `
-                    -SteadyState $steadyState -RegisterGates $registerGates -DumpGates $memoryDumpGates -DumpDir $iterDir | Out-Null
+                    -SteadyState $steadyState -RegisterGates $registerGates -DumpGates $memoryDumpGates | Out-Null
             }
             else {
                 New-GdbLoadScript -Config $cfg -TemplatePath $gdbTmpl -OutputPath $gdbScript | Out-Null
@@ -310,17 +310,25 @@ for ($i = 1; $i -le $Iterations; $i++) {
                             $regionOk = $false
                             $regionErr = ''
                             try {
+                                $start = ConvertTo-HexValue $r.start
+                                $len = ConvertTo-HexValue $r.length
+                                $width = if ($r.ContainsKey('width')) { [int]$r.width } else { 32 }
                                 if ($useSteadyState) {
-                                    # gdb already wrote the .bin at the steady-state halt
-                                    $regionOk = (Test-Path -LiteralPath $binPath) -and
-                                        ((Get-Item -LiteralPath $binPath).Length -eq (ConvertTo-HexValue $r.length))
-                                    if (-not $regionOk) { $regionErr = "file missing/size mismatch: $binPath" }
+                                    # gdb printed the region via x/<N>wx at the steady-state halt;
+                                    # convert the captured gdb-load.log into the .bin on the host
+                                    # (gdb `dump binary memory` cannot create files on GNU 10.1 Windows).
+                                    $gdbLogText = Get-Content -Raw -Encoding UTF8 -LiteralPath $gdbLog
+                                    $bin = ConvertTo-Stm32BinaryDump -Text $gdbLogText -StartAddress $start -Length $len -Width $width
+                                    if ($null -ne $bin) {
+                                        [IO.File]::WriteAllBytes($binPath, $bin)
+                                        $regionOk = $true
+                                    }
+                                    else {
+                                        $regionErr = "gdb x/ output incomplete (see $gdbLog)"
+                                    }
                                 }
                                 else {
                                     # ST-Link read of the post-run/pre-reset state (server already stopped)
-                                    $start = ConvertTo-HexValue $r.start
-                                    $len = ConvertTo-HexValue $r.length
-                                    $width = if ($r.ContainsKey('width')) { [int]$r.width } else { 32 }
                                     $count = Get-Stm32ReadCount -Length $len -Width $width
                                     $timeoutSec = if ($gate.ContainsKey('timeout_sec')) { [int]$gate.timeout_sec } else { 30 }
                                     $evLog = Join-Path $iterDir ("evidence-{0}-{1}.log" -f $g.label, $n)
