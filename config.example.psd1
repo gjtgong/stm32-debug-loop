@@ -39,11 +39,19 @@
 
     # 证据门：全部通过该轮才算"合格 pass"（judge=pass 之外的可选硬件证据）
     # register_read 二选一：mask+expect（精确）或 min+max（范围，mask 可选）；
-    # file_check 为主机侧检查（文件存在 / 大小 / SHA256），无需目标硬件。
+    # file_check 为主机侧检查（文件存在 / 大小 / SHA256），无需目标硬件；
+    # memory_dump：把内存区域 dump 成 .bin（SHA256 指纹）；per-region expect 可作断言（不带 = 纯留档）。
     evidence_check = @(
         @{ type = 'register_read'; address = '0x42000000'; width = 32; mask = 0x400; expect = 0x400; label = '示例：精确比较' },
-        @{ type = 'register_read'; address = '0x42000000'; width = 32; min = 0x000; max = 0xFFF; label = '示例：范围比较' },
-        @{ type = 'file_check'; path = 'C:\path\to\app.elf'; min_size = 1024; sha256 = ''; label = '示例：产物文件检查' }
+        @{ type = 'file_check'; path = 'C:\path\to\app.elf'; min_size = 1024; sha256 = ''; label = '示例：产物文件检查' },
+        @{ type = 'memory_dump'; label = 'DMA 缓冲区'
+           region = @(
+               @{ start = '0x24000000'; length = 0x1000; width = 32
+                  expect = @( @{ offset = 0x0000; value = 0xDEADBEEF; mask = 0xFFFFFFFF } )
+               }
+               @{ start = '0x42000000'; length = 0x100; width = 32 }   # 纯留档，不参与判定
+           )
+        }
     )
 
     loop = @{

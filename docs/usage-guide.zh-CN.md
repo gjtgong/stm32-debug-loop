@@ -83,7 +83,7 @@ Copy-Item config.example.psd1 profiles\myboard.config.psd1
 | judgment.fail_regex | 出现即失败的模式 | 'HardFault\|ASSERT' |
 | judgment.capture_sec | 串口采集秒数 | 15 |
 | reset.method | 复位方式（现支持 `stlink_hard_reset` / `none`） | stlink_hard_reset |
-| evidence_check | **证据门数组**（可选）：`serial_regex` 串口特征 / `register_read` ST-Link 读寄存器。全部通过该轮才算合格 pass | `@{ type='serial_regex'; expected='...'; fail='...' }` |
+| evidence_check | **证据门数组**（可选）：`serial_regex` 串口特征 / `register_read` ST-Link 读寄存器 / `file_check` 主机侧文件检查 / `memory_dump` 内存快照。全部通过该轮才算合格 pass | `@{ type='serial_regex'; expected='...'; fail='...' }` |
 | loop.stop_when | **成功标准**：`first_pass` / `consecutive_pass:N` / `iterations` | consecutive_pass:2 |
 | loop.max_consecutive_fail | **失败兜底**：连续非合格轮数达到即停止（judge fail / gate 失败 / error 都算）；`0`=禁用，缺省 `3` | 3 |
 
@@ -95,6 +95,25 @@ evidence_check = @(
 )
 loop = @{ stop_when = 'consecutive_pass:2' }
 ```
+`memory_dump` 证据门示例（内存内容验证 + 快照留档）：
+```powershell
+evidence_check = @(
+    @{ type = 'memory_dump'; label = 'DMA 缓冲区'
+       region = @(
+           @{ start = '0x24000000'; length = 0x1000; width = 32
+              expect = @( @{ offset = 0x0000; value = 0xDEADBEEF } )   # 区域首字 == 0xDEADBEEF
+           }
+           @{ start = '0x42000000'; length = 0x100 }   # 纯留档，不参与判定
+       )
+    }
+)
+```
+- 每轮无条件把 region dump 成 `logs\iteration-<n>\memory-<label>.bin`（多 region 为 `memory-<label>-<n>.bin`），
+  记录 SHA256 指纹进 `iteration.json`——判定失败也留档（故障现场）。
+- **带 `expect` 的 region 参与判定**：全部断言通过该轮才算合格；不带 = 纯留档。
+- 配了 `project.steady_state` 时在 gdb 停点确定性 dump；没配则用 ST-Link 读运行后现场。
+- **注意**：多个 `memory_dump` 门必须用不同的 `label`，否则 `.bin` 文件名会互相覆盖；`timeout_sec` 上限 600（stlink_debug 的 ValidateRange），超大会被拒绝。
+
 成功标准命中时循环停止并输出 **`TASK_SUCCESS`** + 写 `logs/result.json`（每轮命中的证据门、证据路径）；跑满未达标输出 `TASK_FAIL`。判定完全由 AI 通过证据门自验，无需人工目视。
 
 **3. 怎么确定 `vector_table_address`（最重要）**
