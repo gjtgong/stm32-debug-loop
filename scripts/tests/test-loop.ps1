@@ -77,4 +77,29 @@ Assert-True ($LASTEXITCODE -ne 0) 'negative max_consecutive_fail rejected'
 Remove-Item -LiteralPath $tmpCfgBad -Force
 Remove-Item -LiteralPath "$PSScriptRoot\tmp-loop-bad" -Recurse -Force -ErrorAction SilentlyContinue
 
+# A config with a memory_dump evidence gate must parse and DryRun cleanly (regression)
+$tmpCfgM = Join-Path $PSScriptRoot 'tmp-loop-memdump.psd1'
+@'
+@{
+    target = @{ device='T'; apid=1; gdb_port=61234; serial='' }
+    cube_programmer = 'C:\ST\bin'
+    project = @{ elf='E:\a.elf'; vector_table_address='0x34000400' }
+    serial = @{ console_port='COM3'; baud=115200 }
+    judgment = @{ expected_regex='boot'; fail_regex='HardFault'; capture_sec=5 }
+    reset = @{ method='none' }
+    evidence_check = @(
+        @{ type='memory_dump'; label='buf'; region=@( @{ start='0x24000000'; length=0x100; width=32 } ) }
+    )
+    loop = @{ stop_when='iterations' }
+}
+'@ | Set-Content -LiteralPath $tmpCfgM -Encoding ASCII
+$outM = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot '..\run_debug_loop.ps1') `
+    -Config $tmpCfgM -Iterations 2 -DryRun -OutputDir "$PSScriptRoot\tmp-loop-md"
+$outMText = $outM -join "`n"
+Assert-Contains $outMText 'ITER 1 DRY_RUN' 'memory_dump config iter 1 marker'
+Assert-Contains $outMText 'ITER 2 DRY_RUN' 'memory_dump config iter 2 marker'
+Assert-Contains $outMText 'LOOP_DONE' 'memory_dump config loop done marker'
+Remove-Item -LiteralPath $tmpCfgM -Force
+Remove-Item -LiteralPath "$PSScriptRoot\tmp-loop-md" -Recurse -Force -ErrorAction SilentlyContinue
+
 Complete-Test 'TEST-LOOP'

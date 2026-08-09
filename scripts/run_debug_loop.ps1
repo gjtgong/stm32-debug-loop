@@ -78,7 +78,8 @@ if (-not $DryRun) {
 $steadyState = ''
 if ($cfg.project.ContainsKey('steady_state')) { $steadyState = [string]$cfg.project.steady_state }
 $registerGates = @($evidenceCheck | Where-Object { $_ -is [hashtable] -and $_.ContainsKey('type') -and $_.type -eq 'register_read' })
-$useSteadyState = (-not [string]::IsNullOrWhiteSpace($steadyState)) -and ($registerGates.Count -gt 0)
+$memoryDumpGates = @($evidenceCheck | Where-Object { $_ -is [hashtable] -and $_.ContainsKey('type') -and $_.type -eq 'memory_dump' })
+$useSteadyState = Test-SteadyStateEnabled -SteadyState $steadyState -RegisterGateCount $registerGates.Count -MemoryDumpGateCount $memoryDumpGates.Count
 
 $rounds = @()
 $earlySuccess = $false
@@ -145,7 +146,8 @@ for ($i = 1; $i -le $Iterations; $i++) {
             $gdbScript = Join-Path $iterDir 'gdb_load.gdb'
             $gdbLog = Join-Path $iterDir 'gdb-load.log'
             if ($useSteadyState) {
-                New-GdbLoadScript -Config $cfg -TemplatePath $gdbTmpl -OutputPath $gdbScript -SteadyState $steadyState -RegisterGates $registerGates | Out-Null
+                New-GdbLoadScript -Config $cfg -TemplatePath $gdbTmpl -OutputPath $gdbScript `
+                    -SteadyState $steadyState -RegisterGates $registerGates -DumpGates $memoryDumpGates -DumpDir $iterDir | Out-Null
             }
             else {
                 New-GdbLoadScript -Config $cfg -TemplatePath $gdbTmpl -OutputPath $gdbScript | Out-Null
@@ -291,6 +293,80 @@ for ($i = 1; $i -le $Iterations; $i++) {
                     $fc = Test-FileCheckGate -Gate $gate
                     $g.pass = $fc.pass
                     $g.detail = $fc.detail
+                }
+                elseif ($gate.type -eq 'memory_dump') {
+                    $mdCheck = Test-MemoryDumpConfig $gate
+                    if (-not $mdCheck.valid) {
+                        $g.detail = $mdCheck.detail
+                    }
+                    else {
+                        $regions = @($gate.region)
+                        $dumpFiles = [System.Collections.Generic.List[object]]::new()
+                        $gatePass = $true
+                        $gateFail = ''
+                        for ($n = 0; $n -lt $regions.Count; $n++) {
+                            $r = $regions[$n]
+                            $binPath = New-MemoryDumpFilePath -Dir $iterDir -Gate $gate -RegionIndex $n -RegionCount $regions.Count
+                            $regionOk = $false
+                            $regionErr = ''
+                            try {
+                                if ($useSteadyState) {
+                                    # gdb already wrote the .bin at the steady-state halt
+                                    $regionOk = (Test-Path -LiteralPath $binPath) -and
+                                        ((Get-Item -LiteralPath $binPath).Length -eq (ConvertTo-HexValue $r.length))
+                                    if (-not $regionOk) { $regionErr = "file missing/size mismatch: $binPath" }
+                                }
+                                else {
+                                    # ST-Link read of the post-run/pre-reset state (server already stopped)
+                                    $start = ConvertTo-HexValue $r.start
+                                    $len = ConvertTo-HexValue $r.length
+                                    $width = if ($r.ContainsKey('width')) { [int]$r.width } else { 32 }
+                                    $count = [int][Math]::Ceiling([double]$len * 8 / $width)
+                                    $timeoutSec = if ($gate.ContainsKey('timeout_sec')) { [int]$gate.timeout_sec } else { 30 }
+                                    $evLog = Join-Path $iterDir ("evidence-{0}-{1}.log" -f $g.label, $n)
+                                    $rrOut = & (Join-Path $PSScriptRoot 'stlink_debug.ps1') -Action ReadMemory `
+                                        -Address ('0x{0:X}' -f $start) -Count $count -Width $width -TimeoutSec $timeoutSec -OutputLog $evLog 2>&1
+                                    $bin = ConvertTo-Stm32BinaryDump -Text ($rrOut -join "`n") -StartAddress $start -Length $len -Width $width
+                                    if ($null -ne $bin) {
+                                        [IO.File]::WriteAllBytes($binPath, $bin)
+                                        $regionOk = $true
+                                    }
+                                    else {
+                                        $regionErr = "ST-Link output incomplete (see $evLog)"
+                                    }
+                                }
+                            }
+                            catch {
+                                $regionErr = $_.Exception.Message
+                            }
+                            if ($regionOk) {
+                                $hash = (Get-FileHash -LiteralPath $binPath -Algorithm SHA256).Hash
+                                $dumpFiles.Add([ordered]@{ file = $binPath; sha256 = $hash; size = (Get-Item -LiteralPath $binPath).Length })
+                                if ($r.ContainsKey('expect') -and @($r.expect).Count -gt 0) {
+                                    $eg = Test-MemoryExpectGate -Bytes ([IO.File]::ReadAllBytes($binPath)) -Expect @($r.expect)
+                                    if (-not $eg.pass) {
+                                        $gatePass = $false
+                                        if (-not $gateFail) { $gateFail = "region $n expect: $($eg.detail)" }
+                                    }
+                                }
+                            }
+                            else {
+                                $gatePass = $false
+                                if (-not $gateFail) { $gateFail = "region ${n}: $regionErr" }
+                            }
+                        }
+                        $g.dump_files = @($dumpFiles)
+                        if ($gatePass) {
+                            $g.pass = $true
+                            $total = 0
+                            foreach ($df in $dumpFiles) { $total += $df.size }
+                            $hashPrefix = if ($dumpFiles.Count -gt 0) { $dumpFiles[0].sha256.Substring(0, 12) } else { 'none' }
+                            $g.detail = "dumped ($($dumpFiles.Count) files, total $total bytes, sha256=$hashPrefix)"
+                        }
+                        else {
+                            $g.detail = "memory_dump failed: $gateFail"
+                        }
+                    }
                 }
                 else {
                     $g.detail = "unknown gate type '$($gate.type)'"
