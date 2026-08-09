@@ -392,4 +392,90 @@ function Test-MemoryExpectGate {
     return [ordered]@{ pass = $true; detail = 'all expectations matched' }
 }
 
-Export-ModuleMember -Function Read-BoardConfig, Test-BoardConfig, Resolve-GdbServerExe, Resolve-GdbExe, New-GdbLoadScript, Invoke-GdbLoad, ConvertTo-HexValue, Get-Stm32ReadValue, Test-MaskGate, Test-RangeGate, Test-FileCheckGate, Get-TrailingConsecutiveCount, Get-SerialEvidenceMeta, ConvertTo-Stm32BinaryDump, Read-WordAtOffset, Test-MemoryExpectGate
+function Test-MemoryDumpConfig {
+    [CmdletBinding()]
+    param([Parameter(Mandatory=$true)][hashtable]$Gate)
+    $result = [ordered]@{ valid = $true; detail = '' }
+    if (-not $Gate.ContainsKey('region') -or @($Gate.region).Count -eq 0) {
+        $result.valid = $false; $result.detail = 'memory_dump missing required key: region'
+        return $result
+    }
+    foreach ($r in @($Gate.region)) {
+        if ($null -eq $r -or -not $r.ContainsKey('start') -or -not $r.ContainsKey('length')) {
+            $result.valid = $false; $result.detail = 'region missing required key: start/length'
+            return $result
+        }
+        if (([string]$r.start).Trim() -notmatch '^0[xX][0-9a-fA-F]+$') {
+            $result.valid = $false; $result.detail = "region.start not hex: '$($r.start)'"
+            return $result
+        }
+        $len = ConvertTo-HexValue $r.length
+        if ($len -lt 1 -or $len -gt 1048576) {
+            $result.valid = $false; $result.detail = "region.length out of range [1, 1048576]: $len"
+            return $result
+        }
+        $width = if ($r.ContainsKey('width')) { [int]$r.width } else { 32 }
+        if ($width -notin @(8, 16, 32)) {
+            $result.valid = $false; $result.detail = "region.width not 8/16/32: $width"
+            return $result
+        }
+        if ($r.ContainsKey('expect')) {
+            foreach ($e in @($r.expect)) {
+                if (-not $e.ContainsKey('offset') -or -not $e.ContainsKey('value')) {
+                    $result.valid = $false; $result.detail = 'region.expect missing offset/value'
+                    return $result
+                }
+                $off = ConvertTo-HexValue $e.offset
+                if ($off -lt 0 -or $off -ge $len) {
+                    $result.valid = $false; $result.detail = 'region.expect.offset out of [0, length)'
+                    return $result
+                }
+            }
+        }
+    }
+    if ($Gate.ContainsKey('timeout_sec')) {
+        $t = [int]$Gate.timeout_sec
+        if ($t -lt 1) {
+            $result.valid = $false; $result.detail = "timeout_sec must be >= 1: $t"
+            return $result
+        }
+    }
+    return $result
+}
+
+function Test-SteadyStateEnabled {
+    [CmdletBinding()]
+    param(
+        [string]$SteadyState,
+        [int]$RegisterGateCount = 0,
+        [int]$MemoryDumpGateCount = 0
+    )
+    return (-not [string]::IsNullOrWhiteSpace($SteadyState)) -and (($RegisterGateCount -gt 0) -or ($MemoryDumpGateCount -gt 0))
+}
+
+function ConvertTo-FileSafeName {
+    [CmdletBinding()]
+    param([Parameter(Mandatory=$true)][AllowEmptyString()][string]$Name, [string]$Fallback = 'region')
+    $safe = ($Name -replace '[^A-Za-z0-9_-]', '-')
+    if ([string]::IsNullOrWhiteSpace($safe)) { return $Fallback }
+    return $safe
+}
+
+function New-MemoryDumpFilePath {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)][string]$Dir,
+        [Parameter(Mandatory=$true)][hashtable]$Gate,
+        [Parameter(Mandatory=$true)][int]$RegionIndex,
+        [Parameter(Mandatory=$true)][int]$RegionCount
+    )
+    $label = 'region'
+    if ($Gate.ContainsKey('label') -and -not [string]::IsNullOrWhiteSpace([string]$Gate.label)) {
+        $label = [string]$Gate.label
+    }
+    $safe = ConvertTo-FileSafeName $label
+    $fileName = if ($RegionCount -eq 1) { "memory-$safe.bin" } else { "memory-$safe-$RegionIndex.bin" }
+    return [IO.Path]::GetFullPath((Join-Path $Dir $fileName))
+}
+
+Export-ModuleMember -Function Read-BoardConfig, Test-BoardConfig, Resolve-GdbServerExe, Resolve-GdbExe, New-GdbLoadScript, Invoke-GdbLoad, ConvertTo-HexValue, Get-Stm32ReadValue, Test-MaskGate, Test-RangeGate, Test-FileCheckGate, Get-TrailingConsecutiveCount, Get-SerialEvidenceMeta, ConvertTo-Stm32BinaryDump, Read-WordAtOffset, Test-MemoryExpectGate, Test-MemoryDumpConfig, Test-SteadyStateEnabled, ConvertTo-FileSafeName, New-MemoryDumpFilePath

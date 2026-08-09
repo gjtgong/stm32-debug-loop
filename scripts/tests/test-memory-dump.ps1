@@ -69,4 +69,47 @@ Assert-True $eg6.pass 'multiple expectations all pass'
 $eg7 = Test-MemoryExpectGate -Bytes $gateBytes -Expect @()
 Assert-True $eg7.pass 'empty expect always passes'
 
+# --- Test-MemoryDumpConfig ---
+$validGate = @{ type = 'memory_dump'; label = 'buf'; region = @( @{ start = '0x24000000'; length = 0x1000; width = 32 } ) }
+Assert-True (Test-MemoryDumpConfig $validGate).valid 'valid gate passes validation'
+$tGate = @{ type = 'memory_dump'; label = 'buf'; region = @( @{ start = '0x24000000'; length = 0x1000 } ) ; timeout_sec = 60 }
+Assert-True (Test-MemoryDumpConfig $tGate).valid 'timeout_sec honored'
+$noRegion = @{ type = 'memory_dump' }
+Assert-True (-not (Test-MemoryDumpConfig $noRegion).valid) 'missing region -> invalid'
+$noStart = @{ type = 'memory_dump'; region = @( @{ length = 0x100 } ) }
+Assert-True (-not (Test-MemoryDumpConfig $noStart).valid) 'region missing start -> invalid'
+$badStart = @{ type = 'memory_dump'; region = @( @{ start = '24000000'; length = 0x100 } ) }
+Assert-True (-not (Test-MemoryDumpConfig $badStart).valid) 'start not 0x-prefixed -> invalid'
+$badLen = @{ type = 'memory_dump'; region = @( @{ start = '0x24000000'; length = 0 } ) }
+Assert-True (-not (Test-MemoryDumpConfig $badLen).valid) 'zero length -> invalid'
+$hugeLen = @{ type = 'memory_dump'; region = @( @{ start = '0x24000000'; length = 0x200000 } ) }
+Assert-True (-not (Test-MemoryDumpConfig $hugeLen).valid) 'length over 1MB -> invalid'
+$badWidth = @{ type = 'memory_dump'; region = @( @{ start = '0x24000000'; length = 0x100; width = 64 } ) }
+Assert-True (-not (Test-MemoryDumpConfig $badWidth).valid) 'width 64 -> invalid'
+$badExpect = @{ type = 'memory_dump'; region = @( @{ start = '0x24000000'; length = 0x100; expect = @( @{ offset = 0; } ) } ) }
+Assert-True (-not (Test-MemoryDumpConfig $badExpect).valid) 'expect missing value -> invalid'
+$oobExpect = @{ type = 'memory_dump'; region = @( @{ start = '0x24000000'; length = 0x10; expect = @( @{ offset = 0x20; value = 0x1 } ) } ) }
+Assert-True (-not (Test-MemoryDumpConfig $oobExpect).valid) 'expect offset >= length -> invalid'
+$badTimeout = @{ type = 'memory_dump'; region = @( @{ start = '0x24000000'; length = 0x10 } ); timeout_sec = 0 }
+Assert-True (-not (Test-MemoryDumpConfig $badTimeout).valid) 'timeout_sec 0 -> invalid'
+$expectHex = @{ type = 'memory_dump'; region = @( @{ start = '0x24000000'; length = '0x1000'; expect = @( @{ offset = '0x4'; value = '0xDEADBEEF' } ) } ) }
+Assert-True (Test-MemoryDumpConfig $expectHex).valid 'hex-string length/offset/value accepted'
+
+# --- Test-SteadyStateEnabled ---
+Assert-True (Test-SteadyStateEnabled -SteadyState 's' -RegisterGateCount 1) 'steady + register gate -> true'
+Assert-True (Test-SteadyStateEnabled -SteadyState 's' -MemoryDumpGateCount 1) 'steady + dump gate -> true'
+Assert-True (-not (Test-SteadyStateEnabled -SteadyState '' -MemoryDumpGateCount 1)) 'no steady state -> false'
+Assert-True (-not (Test-SteadyStateEnabled -SteadyState 's')) 'steady but no gates -> false'
+
+# --- ConvertTo-FileSafeName / New-MemoryDumpFilePath ---
+Assert-True ((ConvertTo-FileSafeName 'dma_buf-1') -eq 'dma_buf-1') 'safe name unchanged'
+Assert-True ((ConvertTo-FileSafeName 'DMA BUF!') -match '^DMA-') 'unsafe label sanitized (space/! replaced)'
+Assert-True ((ConvertTo-FileSafeName '') -eq 'region') 'empty label -> fallback'
+$mdDir = Join-Path $PSScriptRoot 'tmp-md-dir'
+New-Item -ItemType Directory -Force -Path $mdDir | Out-Null
+Assert-True ((New-MemoryDumpFilePath -Dir $mdDir -Gate $validGate -RegionIndex 0 -RegionCount 1) -match 'memory-buf\.bin$') 'single region -> memory-<label>.bin'
+$multiGate = @{ type = 'memory_dump'; label = 'buf'; region = @( @{ start = '0x24000000'; length = 0x10 }, @{ start = '0x24000010'; length = 0x10 } ) }
+Assert-True ((New-MemoryDumpFilePath -Dir $mdDir -Gate $multiGate -RegionIndex 1 -RegionCount 2) -match 'memory-buf-1\.bin$') 'multi region -> memory-<label>-<n>.bin'
+Remove-Item -LiteralPath $mdDir -Recurse -Force
+
 Complete-Test 'TEST-MEMORY-DUMP'
