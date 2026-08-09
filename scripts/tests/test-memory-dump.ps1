@@ -69,6 +69,15 @@ Assert-True $eg6.pass 'multiple expectations all pass'
 $eg7 = Test-MemoryExpectGate -Bytes $gateBytes -Expect @()
 Assert-True $eg7.pass 'empty expect always passes'
 
+# --- Get-Stm32ReadCount: STM32_Programmer_CLI -r<width> count is in BYTES (verified on real HW) ---
+# width 32: 4096 bytes stays 4096 bytes; 6 bytes rounds up to a full 4-byte word (8)
+Assert-True ((Get-Stm32ReadCount -Length 4096 -Width 32) -eq 4096) 'width-32 byte count is bytes'
+Assert-True ((Get-Stm32ReadCount -Length 6 -Width 32) -eq 8) 'width-32 partial word rounds up to 8 bytes'
+Assert-True ((Get-Stm32ReadCount -Length 1 -Width 32) -eq 4) 'width-32 minimum one word = 4 bytes'
+Assert-True ((Get-Stm32ReadCount -Length 100 -Width 16) -eq 100) 'width-16 100 bytes is 50 halfwords = 100'
+Assert-True ((Get-Stm32ReadCount -Length 3 -Width 16) -eq 4) 'width-16 partial halfword rounds up to 4 bytes'
+Assert-True ((Get-Stm32ReadCount -Length 8 -Width 8) -eq 8) 'width-8 byte count is bytes'
+
 # --- Test-MemoryDumpConfig ---
 $validGate = @{ type = 'memory_dump'; label = 'buf'; region = @( @{ start = '0x24000000'; length = 0x1000; width = 32 } ) }
 Assert-True (Test-MemoryDumpConfig $validGate).valid 'valid gate passes validation'

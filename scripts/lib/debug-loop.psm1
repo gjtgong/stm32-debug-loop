@@ -505,4 +505,18 @@ function New-MemoryDumpFilePath {
     return [IO.Path]::GetFullPath((Join-Path $Dir $fileName))
 }
 
-Export-ModuleMember -Function Read-BoardConfig, Test-BoardConfig, Resolve-GdbServerExe, Resolve-GdbExe, New-GdbLoadScript, Invoke-GdbLoad, ConvertTo-HexValue, Get-Stm32ReadValue, Test-MaskGate, Test-RangeGate, Test-FileCheckGate, Get-TrailingConsecutiveCount, Get-SerialEvidenceMeta, ConvertTo-Stm32BinaryDump, Read-WordAtOffset, Test-MemoryExpectGate, Test-MemoryDumpConfig, Test-SteadyStateEnabled, ConvertTo-FileSafeName, New-MemoryDumpFilePath
+function Get-Stm32ReadCount {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)][long]$Length,
+        [Parameter(Mandatory=$true)][int]$Width
+    )
+    # STM32_Programmer_CLI -r<width> <addr> <count> counts in BYTES (verified on real
+    # hardware: -r32 addr 1024 reads 1024 bytes), read at width granularity. Return the
+    # byte count rounded up to a whole width unit so ConvertTo-Stm32BinaryDump can cover
+    # every byte of Length (a trailing partial word is read, then truncated by Length).
+    $widthBytes = [int]($Width / 8)
+    return [long]([Math]::Ceiling([double]$Length / $widthBytes) * $widthBytes)
+}
+
+Export-ModuleMember -Function Read-BoardConfig, Test-BoardConfig, Resolve-GdbServerExe, Resolve-GdbExe, New-GdbLoadScript, Invoke-GdbLoad, ConvertTo-HexValue, Get-Stm32ReadValue, Test-MaskGate, Test-RangeGate, Test-FileCheckGate, Get-TrailingConsecutiveCount, Get-SerialEvidenceMeta, ConvertTo-Stm32BinaryDump, Read-WordAtOffset, Test-MemoryExpectGate, Test-MemoryDumpConfig, Test-SteadyStateEnabled, ConvertTo-FileSafeName, New-MemoryDumpFilePath, Get-Stm32ReadCount

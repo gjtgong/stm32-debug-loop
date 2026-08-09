@@ -93,10 +93,14 @@ evidence_check = @(
 
 ### 4.2 ST-Link 路径（post-run/pre-reset）
 - 复用 step 7 已停 server 的时机（`run_debug_loop.ps1:206-208`），在 step 8 的 gate 循环内，
-  对每个 region 调（`-Count` 向上取整到整字数）：
+  对每个 region 调：
   ```
-  stlink_debug.ps1 -Action ReadMemory -Address <start> -Count <ceil(length*8/width)> -Width <width> -OutputLog <iterDir>/evidence-<label>-<n>.log
+  stlink_debug.ps1 -Action ReadMemory -Address <start> -Count <Get-Stm32ReadCount -Length length -Width width> -Width <width> -OutputLog <iterDir>/evidence-<label>-<n>.log
   ```
+- ⚠️ **`-Count` 的单位是字节，不是字数**（真机验证：`-r32 <addr> 1024` 只读 1024 字节）。必须用模块纯函数
+  `Get-Stm32ReadCount -Length <bytes> -Width <w>` 计算——它返回按 width 粒度向上取整的**字节数**
+  （如 length=6,width=32 → 8；length=4096,width=32 → 4096），保证 `ConvertTo-Stm32BinaryDump`
+  能覆盖全部字节。
 - 解析文本（复用 `ConvertFrom-Stm32ReadOutput` 的正则）→ 每值按小端转字节 → **截断到正好 `length` 字节**
   写 `.bin`（`length` 非 width 整数倍时丢弃末尾 padding）。
 - `-TimeoutSec` 覆盖大区域（>256KB 建议显式调大，见 §9）；解析缺行/错行 → 门 fail，保留原始 `.log` 可查。
@@ -148,6 +152,11 @@ function Test-MemoryExpectGate {
 # 返回 [ordered]@{ valid=$bool; detail=$string }；invalid 时 gate 分支直接门 fail
 function Test-MemoryDumpConfig {
     param([Parameter(Mandatory=$true)][hashtable]$Gate)
+}
+
+# ST-Link -r<width> 的 count 是字节数（真机验证），按 width 粒度向上取整到完整字/半字
+function Get-Stm32ReadCount {
+    param([Parameter(Mandatory=$true)][long]$Length, [Parameter(Mandatory=$true)][int]$Width)
 }
 ```
 
