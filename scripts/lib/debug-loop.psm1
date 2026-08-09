@@ -311,4 +311,56 @@ function Get-SerialEvidenceMeta {
     return [ordered]@{ sha256 = $hash; size = $size }
 }
 
-Export-ModuleMember -Function Read-BoardConfig, Test-BoardConfig, Resolve-GdbServerExe, Resolve-GdbExe, New-GdbLoadScript, Invoke-GdbLoad, ConvertTo-HexValue, Get-Stm32ReadValue, Test-MaskGate, Test-RangeGate, Test-FileCheckGate, Get-TrailingConsecutiveCount, Get-SerialEvidenceMeta
+function ConvertTo-Stm32BinaryDump {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)][string]$Text,
+        [Parameter(Mandatory=$true)][long]$StartAddress,
+        [Parameter(Mandatory=$true)][long]$Length,
+        [int]$Width = 32
+    )
+    if ($Length -lt 1) { return $null }
+    $widthBytes = [int]($Width / 8)
+    $bytes = New-Object byte[] $Length
+    $covered = New-Object bool[] $Length
+    foreach ($line in ($Text -split "`r?`n")) {
+        if ($line -match '^\s*(0x[0-9A-Fa-f]+)\s*:\s*((?:(?:0x)?[0-9A-Fa-f]+[\s,]*)+)') {
+            $base = [Convert]::ToInt64($matches[1], 16)
+            $values = @($matches[2] -split '[\s,]+' | Where-Object { $_ -ne '' })
+            for ($i = 0; $i -lt $values.Count; $i++) {
+                $valAddr = $base + ($i * $widthBytes)
+                $value = [Convert]::ToUInt32(($values[$i] -replace '^0x', ''), 16)
+                # little-endian expansion (LSB first), Width = 8/16/32
+                for ($b = 0; $b -lt $widthBytes; $b++) {
+                    $off = $valAddr + $b - $StartAddress
+                    if ($off -ge 0 -and $off -lt $Length) {
+                        $bytes[$off] = [byte](($value -shr ($b * 8)) -band 0xFF)
+                        $covered[$off] = $true
+                    }
+                }
+            }
+        }
+    }
+    for ($k = 0; $k -lt $Length; $k++) {
+        if (-not $covered[$k]) { return $null }
+    }
+    return $bytes
+}
+
+function Read-WordAtOffset {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)][byte[]]$Bytes,
+        [Parameter(Mandatory=$true)][int]$Offset,
+        [int]$Width = 32
+    )
+    $widthBytes = [int]($Width / 8)
+    if ($Offset -lt 0 -or ($Offset + $widthBytes) -gt $Bytes.Length) { return $null }
+    $result = [long]0
+    for ($i = $widthBytes - 1; $i -ge 0; $i--) {
+        $result = ($result -shl 8) -bor [long]$Bytes[$Offset + $i]
+    }
+    return $result
+}
+
+Export-ModuleMember -Function Read-BoardConfig, Test-BoardConfig, Resolve-GdbServerExe, Resolve-GdbExe, New-GdbLoadScript, Invoke-GdbLoad, ConvertTo-HexValue, Get-Stm32ReadValue, Test-MaskGate, Test-RangeGate, Test-FileCheckGate, Get-TrailingConsecutiveCount, Get-SerialEvidenceMeta, ConvertTo-Stm32BinaryDump, Read-WordAtOffset
