@@ -62,6 +62,8 @@ serial.txt / serial.json / iteration.json / reset.log；配置了 `memory_dump` 
 调试过程会生成一个自包含的 `logs/report.html`，双击即可在浏览器查看：板子状态 / 调试进度（逐轮 pass/fail）/
 待办任务（成功标准+待过门 / 手动清单 / 流程流水线）。
 
+![仪表盘示例](docs/dashboard-example.png)
+
 **实时看进度**（跑循环时盯着流水线逐段变绿、逐轮推进，不用手动刷新）——起一个小本地服务器：
 
 ```powershell
