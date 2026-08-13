@@ -61,9 +61,9 @@ tasks.json ──┘                                                     ├─>
 | 面板 | 数据来源 |
 |---|---|
 | 状态徽章 / 更新时间 | `result.json` 是否存在 + 生成时间 |
-| 板子状态 | config profile（`target.*` / `serial.*` / `project.*` / `loop.*`）；COM 口取最新 `serial.json` 的 `port`，兜底 config `serial.console_port` |
+| 板子状态 | config profile（`target.*` / `serial.*` / `project.*` / `loop.*`）；COM 口取 config `serial.console_port` |
 | 流程流水线 | 最新一轮 `iteration.json` 的 `build` / `load` / `judge` / `qualified` / `reset_exit` |
-| 调试进度（逐轮列表 + 进度条） | `result.json` 的 `rounds[]` + 各 `iteration-<n>/iteration.json` |
+| 调试进度（逐轮列表 + 进度条） | 各 `iteration-<n>/iteration.json`（逐轮）；`result.json`（总状态 / `iterations_run` / `stop_reason`） |
 | 成功标准 + 待过门 | config `loop.stop_when` + `evidence_check[]`；各门最近一轮通过态取自最新 `iteration.json` 的 `gates[]` |
 | 手动清单 | `tasks.json` |
 

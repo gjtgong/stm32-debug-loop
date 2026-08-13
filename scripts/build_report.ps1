@@ -2,7 +2,7 @@
 <#
 .SYNOPSIS
 Generate a self-contained dashboard (report.html) from logs/ evidence, board
-config, and an optional manual task list. Pure file I/O — no hardware.
+config, and an optional manual task list. Pure file I/O - no hardware.
 #>
 [CmdletBinding()]
 param(
