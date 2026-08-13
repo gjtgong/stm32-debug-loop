@@ -195,11 +195,16 @@ AI 会遵守 `docs/ai-agent-sop.zh-CN.md`：证据即状态、运行前向使用
 
 ## 六、可视化仪表盘
 
-`run_debug_loop.ps1` 每轮结束自动重生成 `logs/report.html`（页面每 3 秒自动刷新）。双击打开看三块：
+`run_debug_loop.ps1` 每轮结束自动重生成 `logs/report.html`，双击打开看三块：
 
-- **板子状态**：profile / 芯片 / 内核 / AP ID / 串口 / 向量表 / 成功标准等（来自 config）。
+- **板子状态**：profile / 芯片 / 内核 / AP ID / 串口（取最新 `serial.json` 的实际端口，不再是 config 兜底）/ 向量表 / 成功标准等。
 - **调试进度**：进度条 + 逐轮列表（judge / 各证据门 / 是否合格）。
 - **待办任务**：成功标准+待过门（各门最近一轮通过态）+ 手动清单（`tasks.json`，只读）。
 
-手动刷新：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_report.ps1 -Config profiles\myboard.config.psd1 -LogsDir logs`。
-状态徽章：有 `result.json` → 成功/失败；无但有条 `iteration-*` → 运行中；都无 → 尚未运行。
+**实时查看**（跑循环时盯着进度推进，不用手动刷新）：起本地服务器
+`powershell -NoProfile -ExecutionPolicy Bypass -File scripts\serve_dashboard.ps1 -Config profiles\myboard.config.psd1 -LogsDir logs`，
+浏览器打开 `http://localhost:8765/`，页面每 2 秒自动拉取最新数据、原地重绘（不整页跳转）。
+
+静态文件手动刷新：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_report.ps1 -Config profiles\myboard.config.psd1 -LogsDir logs`。
+状态徽章：有 `result.json` → 成功/失败（坏 JSON → 读取异常）；无但有条 `iteration-*` → 运行中；都无 → 尚未运行。
+每次新跑开始会自动清掉上一轮证据，仪表盘从"运行中"开始，不再显示旧的"成功"。

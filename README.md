@@ -59,10 +59,18 @@ serial.txt / serial.json / iteration.json / reset.log；配置了 `memory_dump` 
 
 ## 可视化仪表盘
 
-调试过程会生成一个自包含的 `logs/report.html`（`run_debug_loop.ps1` 每轮结束后自动刷新，浏览器每 3 秒自动重载），
-双击即可在浏览器查看：板子状态 / 调试进度（逐轮 pass/fail）/ 待办任务（成功标准+待过门 / 手动清单 / 流程流水线）。
+调试过程会生成一个自包含的 `logs/report.html`，双击即可在浏览器查看：板子状态 / 调试进度（逐轮 pass/fail）/
+待办任务（成功标准+待过门 / 手动清单 / 流程流水线）。
 
-也可手动生成或刷新：
+**实时看进度**（跑循环时盯着流水线逐段变绿、逐轮推进，不用手动刷新）——起一个小本地服务器：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\serve_dashboard.ps1 -Config profiles\atk-cnn647b.config.psd1 -LogsDir logs
+```
+
+然后浏览器打开 `http://localhost:8765/`，页面每 2 秒自动拉取最新数据、原地刷新。
+
+静态文件（双击 `logs/report.html`）也可用；`run_debug_loop.ps1` 每轮结束会自动重写它。手动刷新：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_report.ps1 -Config profiles\atk-cnn647b.config.psd1 -LogsDir logs
