@@ -192,3 +192,14 @@ AI 会遵守 `docs/ai-agent-sop.zh-CN.md`：证据即状态、运行前向使用
 - 只做**调试循环**：load 到 RAM、串口采集、复位。
 - **不**烧外部 flash、不擦除、不改 Option Byte / 安全状态（量产镜像烧录请用带 loader 的 STM32CubeProgrammer）。
 - 复位等目标控制动作按 config 声明的方法执行；任意 CLI 参数需显式授权。
+
+## 六、可视化仪表盘
+
+`run_debug_loop.ps1` 每轮结束自动重生成 `logs/report.html`（页面每 3 秒自动刷新）。双击打开看三块：
+
+- **板子状态**：profile / 芯片 / 内核 / AP ID / 串口 / 向量表 / 成功标准等（来自 config）。
+- **调试进度**：进度条 + 逐轮列表（judge / 各证据门 / 是否合格）。
+- **待办任务**：成功标准+待过门（各门最近一轮通过态）+ 手动清单（`tasks.json`，只读）。
+
+手动刷新：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_report.ps1 -Config profiles\myboard.config.psd1 -LogsDir logs`。
+状态徽章：有 `result.json` → 成功/失败；无但有条 `iteration-*` → 运行中；都无 → 尚未运行。

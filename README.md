@@ -57,6 +57,19 @@ serial.txt / serial.json / iteration.json / reset.log；配置了 `memory_dump` 
 `memory-<label>.bin` 内存快照（带 SHA256 指纹，记录在 iteration.json 的 `dump_files`）。
 `serial.raw` 与 `memory-*.bin` 都是不可改写的原始证据。规则见 `docs/stm32n6-n647-sop.zh-CN.md`。
 
+## 可视化仪表盘
+
+调试过程会生成一个自包含的 `logs/report.html`（`run_debug_loop.ps1` 每轮结束后自动刷新，浏览器每 3 秒自动重载），
+双击即可在浏览器查看：板子状态 / 调试进度（逐轮 pass/fail）/ 待办任务（成功标准+待过门 / 手动清单 / 流程流水线）。
+
+也可手动生成或刷新：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_report.ps1 -Config profiles\atk-cnn647b.config.psd1 -LogsDir logs
+```
+
+手动任务清单在仓库根 `tasks.json` 里维护（`title` 必填、`done` 可选、`note` 可选），仪表盘只读展示。
+
 ## Vendored 脚本
 
 `serial_capture.ps1` / `stlink_debug.ps1` / `debug_session.ps1` 原样复制自
