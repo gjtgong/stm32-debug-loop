@@ -86,5 +86,18 @@ Assert-True ($dFail.stop_reason -eq 'max_consecutive_fail:3') 'stop_reason popul
 $dErr = Get-DashboardData -Config $cfg -LogsDir $logs -TasksPath $tasksPath
 Assert-True ($dErr.status -eq 'error') 'corrupt result.json -> status=error'
 
+# --- ConvertTo-DashboardHtml ---
+$template = Join-Path $PSScriptRoot '..\report-template.html'
+$html = ConvertTo-DashboardHtml -Data $d -TemplatePath $template
+Assert-Contains $html '板子状态' 'html contains 板子状态 panel title'
+Assert-Contains $html '调试进度' 'html contains 调试进度 panel title'
+Assert-Contains $html '待办任务' 'html contains 待办任务 panel title'
+Assert-True ($html -notmatch '__DASHBOARD_DATA__') 'no leftover placeholder'
+if ($html -match '<script type="application/json" id="data">([\s\S]*?)</script>') {
+    $parsed = $matches[1] | ConvertFrom-Json
+    Assert-True ($parsed.status -eq 'success') 'embedded JSON parses back to data model'
+}
+else { Assert-True $false 'embedded data JSON not found' }
+
 Remove-Item -LiteralPath $tmp -Recurse -Force
 Complete-Test 'TEST-BUILD-REPORT'

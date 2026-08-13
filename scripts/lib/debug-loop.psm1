@@ -704,4 +704,19 @@ function Get-DashboardData {
     }
 }
 
-Export-ModuleMember -Function Read-BoardConfig, Test-BoardConfig, Resolve-GdbServerExe, Resolve-GdbExe, New-GdbLoadScript, Invoke-GdbLoad, ConvertTo-HexValue, Get-Stm32ReadValue, Test-MaskGate, Test-RangeGate, Test-FileCheckGate, Get-TrailingConsecutiveCount, Get-SerialEvidenceMeta, ConvertTo-Stm32BinaryDump, Read-WordAtOffset, Test-MemoryExpectGate, Test-MemoryDumpConfig, Test-SteadyStateEnabled, ConvertTo-FileSafeName, New-MemoryDumpFilePath, Get-Stm32ReadCount, Get-DashboardData
+function ConvertTo-DashboardHtml {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)][object]$Data,
+        [Parameter(Mandatory=$true)][string]$TemplatePath
+    )
+    if (-not (Test-Path -LiteralPath $TemplatePath)) { throw "template not found: $TemplatePath" }
+    $template = [System.IO.File]::ReadAllText($TemplatePath)
+    if ($template -notmatch '__DASHBOARD_DATA__') { throw 'template missing __DASHBOARD_DATA__ placeholder' }
+    $json = $Data | ConvertTo-Json -Depth 8
+    # Prevent an injected "</script>" in data from closing the script tag.
+    $json = $json.Replace('</', '<\/')
+    return $template.Replace('__DASHBOARD_DATA__', $json)
+}
+
+Export-ModuleMember -Function Read-BoardConfig, Test-BoardConfig, Resolve-GdbServerExe, Resolve-GdbExe, New-GdbLoadScript, Invoke-GdbLoad, ConvertTo-HexValue, Get-Stm32ReadValue, Test-MaskGate, Test-RangeGate, Test-FileCheckGate, Get-TrailingConsecutiveCount, Get-SerialEvidenceMeta, ConvertTo-Stm32BinaryDump, Read-WordAtOffset, Test-MemoryExpectGate, Test-MemoryDumpConfig, Test-SteadyStateEnabled, ConvertTo-FileSafeName, New-MemoryDumpFilePath, Get-Stm32ReadCount, Get-DashboardData, ConvertTo-DashboardHtml
