@@ -1,5 +1,5 @@
 ﻿# SPDX-License-Identifier: Apache-2.0
-# Unit tests for the dashboard helpers (Get-DashboardData / ConvertTo-DashboardHtml).
+# Unit tests for the dashboard helpers (Get-DashboardData).
 # No hardware; builds a fixture logs/ tree under a temp dir.
 . "$PSScriptRoot/_test-common.ps1"
 Import-Module (Join-Path $PSScriptRoot '..\lib\debug-loop.psm1') -Force
@@ -66,6 +66,25 @@ Assert-True ($d4.warnings.Count -ge 1) 'warning recorded for missing iteration.j
 $d5 = Get-DashboardData -Config $cfg -LogsDir $logs -TasksPath (Join-Path $tmp 'nope.json')
 Assert-True ($d5.tasks.Count -eq 0) 'missing tasks.json -> empty tasks'
 Assert-True (($d5.warnings -join ' ') -match 'tasks.json not found') 'warning for missing tasks.json'
+
+# --- corrupt iteration.json -> unknown round + warning (no throw) ---
+$iCorrupt = Join-Path $logs 'iteration-4'
+New-Item -ItemType Directory -Force -Path $iCorrupt | Out-Null
+[IO.File]::WriteAllText((Join-Path $iCorrupt 'iteration.json'), '{ not valid json')
+$dCorrupt = Get-DashboardData -Config $cfg -LogsDir $logs -TasksPath $tasksPath
+Assert-True (@($dCorrupt.rounds | Where-Object { $_.status -eq 'unknown' }).Count -ge 2) 'corrupt iteration.json -> unknown round'
+Assert-True (($dCorrupt.warnings -join ' ') -match 'iteration.json unreadable') 'warning for corrupt iteration.json'
+
+# --- result.json task_status=fail -> status=fail ---
+[IO.File]::WriteAllText((Join-Path $logs 'result.json'), '{"tool":"stm32-debug-loop","task_status":"fail","stop_reason":"max_consecutive_fail:3","iterations_run":2,"rounds":[]}')
+$dFail = Get-DashboardData -Config $cfg -LogsDir $logs -TasksPath $tasksPath
+Assert-True ($dFail.status -eq 'fail') 'result task_status=fail -> status=fail'
+Assert-True ($dFail.stop_reason -eq 'max_consecutive_fail:3') 'stop_reason populated'
+
+# --- corrupt result.json -> status=error ---
+[IO.File]::WriteAllText((Join-Path $logs 'result.json'), '{ bad json')
+$dErr = Get-DashboardData -Config $cfg -LogsDir $logs -TasksPath $tasksPath
+Assert-True ($dErr.status -eq 'error') 'corrupt result.json -> status=error'
 
 Remove-Item -LiteralPath $tmp -Recurse -Force
 Complete-Test 'TEST-BUILD-REPORT'

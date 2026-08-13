@@ -548,7 +548,7 @@ function Get-PipelineStates {
         $l = [string](Get-Prop $Round 'load')
         $states[1] = if ($l -eq 'main-hit') { 'done' } elseif ($l -in @('error', 'disconnected')) { 'fail' } elseif ($l -eq 'loaded-unknown') { 'done' } else { 'pending' }
         $j = [string](Get-Prop $Round 'judge')
-        $states[2] = if ($j -eq 'pass') { 'done' } elseif ($j -in @('fail', 'error', 'unknown')) { 'fail' } elseif ($j -eq 'visual-fallback') { 'skipped' } else { 'pending' }
+        $states[2] = if ($j -eq 'pass') { 'done' } elseif ($j -eq 'fail') { 'fail' } elseif ($j -eq 'visual-fallback') { 'skipped' } else { 'pending' }
         $states[3] = if ([bool](Get-Prop $Round 'qualified' $false)) { 'done' } else { 'fail' }
         $r = [string](Get-Prop $Round 'reset')
         $re = [int](Get-Prop $Round 'reset_exit' 0)
@@ -607,12 +607,14 @@ function Get-DashboardData {
             } | Sort-Object N)
     }
 
+    $hasRealIteration = $false
     $roundsList = [System.Collections.Generic.List[object]]::new()
     foreach ($it in $iterDirs) {
         $itJson = Join-Path $it.Dir.FullName 'iteration.json'
         $iteration = $it.N; $build = ''; $load = ''; $judge = 'unknown'; $qualified = $false
         $status = 'unknown'; $reset = ''; $resetExit = 0; $gates = @(); $evidence = $it.Dir.Name
         if (Test-Path -LiteralPath $itJson) {
+            $hasRealIteration = $true
             try {
                 $obj = Get-Content -Raw -Encoding UTF8 -LiteralPath $itJson | ConvertFrom-Json
                 $iteration = [int](Get-Prop $obj 'iteration' $it.N)
@@ -645,19 +647,21 @@ function Get-DashboardData {
 
     $resultJson = Join-Path $LogsDir 'result.json'
     $result = $null
+    $resultError = $false
     if (Test-Path -LiteralPath $resultJson) {
         try { $result = Get-Content -Raw -Encoding UTF8 -LiteralPath $resultJson | ConvertFrom-Json }
-        catch { $warnings.Add("result.json unreadable: $resultJson") }
+        catch { $resultError = $true; $warnings.Add("result.json unreadable: $resultJson") }
     }
     $status = 'not_run'
     $stopReason = ''
     $iterationsRun = $rounds.Count
-    if ($null -ne $result) {
+    if ($resultError) { $status = 'error' }
+    elseif ($null -ne $result) {
         $status = if ([string](Get-Prop $result 'task_status') -eq 'success') { 'success' } else { 'fail' }
         $stopReason = [string](Get-Prop $result 'stop_reason')
         $iterationsRun = [int](Get-Prop $result 'iterations_run' $rounds.Count)
     }
-    elseif ($rounds.Count -gt 0) { $status = 'running' }
+    elseif ($hasRealIteration) { $status = 'running' }
 
     $consecutivePass = if ($rounds.Count -gt 0) { Get-TrailingConsecutiveCount $rounds $true } else { 0 }
     $latest = if ($rounds.Count -gt 0) { $rounds[-1] } else { $null }
