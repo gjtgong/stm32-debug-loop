@@ -608,9 +608,21 @@ function Get-DashboardData {
     }
 
     $hasRealIteration = $false
+    $serialPort = ''
     $roundsList = [System.Collections.Generic.List[object]]::new()
     foreach ($it in $iterDirs) {
         $itJson = Join-Path $it.Dir.FullName 'iteration.json'
+        # Track the actual serial port from serial.json (config console_port is only a
+        # fallback; the real port used each round is recorded in serial.json's "port").
+        $sjPath = Join-Path $it.Dir.FullName 'serial.json'
+        if (Test-Path -LiteralPath $sjPath) {
+            try {
+                $sj = Get-Content -Raw -Encoding UTF8 -LiteralPath $sjPath | ConvertFrom-Json
+                $sp = Get-Prop $sj 'port' $null
+                if ($null -ne $sp -and [string]$sp) { $serialPort = [string]$sp }
+            }
+            catch { }
+        }
         $iteration = $it.N; $build = ''; $load = ''; $judge = 'unknown'; $qualified = $false
         $status = 'unknown'; $reset = ''; $resetExit = 0; $gates = @(); $evidence = $it.Dir.Name
         if (Test-Path -LiteralPath $itJson) {
@@ -644,6 +656,7 @@ function Get-DashboardData {
         })
     }
     $rounds = @($roundsList)
+    if ($serialPort) { $board.console_port = $serialPort }
 
     $resultJson = Join-Path $LogsDir 'result.json'
     $result = $null

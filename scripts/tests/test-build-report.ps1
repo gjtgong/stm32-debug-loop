@@ -21,6 +21,8 @@ $itJson = @'
 '@
 [IO.File]::WriteAllText((Join-Path $logs 'iteration-1\iteration.json'), $itJson)
 [IO.File]::WriteAllText((Join-Path $logs 'iteration-2\iteration.json'), $itJson.Replace('"iteration":1','"iteration":2'))
+[IO.File]::WriteAllText((Join-Path $logs 'iteration-1\serial.json'), '{"port":"COM8"}')
+[IO.File]::WriteAllText((Join-Path $logs 'iteration-2\serial.json'), '{"port":"COM7"}')
 [IO.File]::WriteAllText((Join-Path $logs 'result.json'),
     '{"tool":"stm32-debug-loop","task_status":"success","criterion":"consecutive_pass:2","stop_reason":"success","iterations_run":2,"rounds":[]}')
 
@@ -33,7 +35,7 @@ Assert-True ($d.status -eq 'success') 'status success when result.json task_stat
 Assert-True ($d.rounds.Count -eq 2) 'rounds count = 2'
 Assert-True ($d.criterion -eq '连续 2 轮合格') 'criterion translated'
 Assert-True ($d.board.device -eq 'STM32N647') 'board.device populated'
-Assert-True ($d.board.console_port -eq 'COM11') 'board.console_port populated'
+Assert-True ($d.board.console_port -eq 'COM7') 'board.console_port from latest serial.json'
 Assert-True ($d.consecutive_pass -eq 2) 'consecutive_pass = 2'
 Assert-True ($d.pipeline.Count -eq 5) 'pipeline has 5 stages'
 Assert-True ($d.pipeline[1].state -eq 'done') 'load main-hit -> done'
@@ -54,6 +56,7 @@ New-Item -ItemType Directory -Force -Path $emptyLogs | Out-Null
 $d3 = Get-DashboardData -Config $cfg -LogsDir $emptyLogs -TasksPath $tasksPath
 Assert-True ($d3.status -eq 'not_run') 'not_run when empty logs'
 Assert-True ($d3.rounds.Count -eq 0) 'no rounds when empty'
+Assert-True ($d3.board.console_port -eq 'COM11') 'console_port falls back to config when no serial.json'
 
 # --- missing iteration.json in a dir -> unknown round + warning ---
 New-Item -ItemType Directory -Force -Path (Join-Path $logs 'iteration-3') | Out-Null
