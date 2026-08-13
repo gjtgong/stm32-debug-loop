@@ -81,7 +81,7 @@ tasks.json ──┘                                                     ├─>
 ```powershell
 [ordered]@{
   generated_utc  = '...'                     # 生成时刻（模板内显示"更新于"）
-  status         = 'not_run'|'running'|'success'|'fail'   # 见 §6
+  status         = 'not_run'|'running'|'success'|'fail'|'error'   # 见 §6
   stop_reason    = '...'                     # result.json.stop_reason，无则空
   criterion      = '连续 2 轮合格'           # 由 loop.stop_when 翻译（first_pass/consecutive_pass:N/iterations）
   iterations_run = 0                         # 已跑轮数
@@ -105,6 +105,7 @@ tasks.json ──┘                                                     ├─>
 | `result.json` 存在且 `task_status == 'success'` | `success` | 成功（绿） |
 | `result.json` 存在且 `task_status != 'success'` | `fail` | 失败（红） |
 | 无 `result.json`，但存在 ≥1 个含 `iteration.json` 的 `iteration-*` 目录 | `running` | 运行中（蓝） |
+| `result.json` 存在但坏 JSON（无法解析） | `error` | 读取异常（红） |
 | 两者皆无 | `not_run` | 尚未运行（灰） |
 
 ## 7. 流程流水线（5 段，全部来自 `iteration.json`）
