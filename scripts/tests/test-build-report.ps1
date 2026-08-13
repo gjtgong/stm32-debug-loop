@@ -109,6 +109,7 @@ Assert-Contains $html '板子状态' 'html contains 板子状态 panel title'
 Assert-Contains $html '调试进度' 'html contains 调试进度 panel title'
 Assert-Contains $html '待办任务' 'html contains 待办任务 panel title'
 Assert-True ($html -notmatch '__DASHBOARD_DATA__') 'no leftover placeholder'
+Assert-Contains $html "fetch('/data')" 'live polling present'
 if ($html -match '<script type="application/json" id="data">([\s\S]*?)</script>') {
     $parsed = $matches[1] | ConvertFrom-Json
     Assert-True ($parsed.status -eq 'success') 'embedded JSON parses back to data model'
