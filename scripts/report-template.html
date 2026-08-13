@@ -16,10 +16,12 @@
   .badge.run  { background: #2563eb; }
   .badge.idle { background: #64748b; }
   .pipe { display: flex; gap: 6px; padding: 12px 16px; background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; margin: 12px 0; align-items: center; flex-wrap: wrap; }
-  .pipe .step { flex: 1; min-width: 70px; text-align: center; font-size: 12px; padding: 8px 4px; border-radius: 6px; background: #e2e8f0; color: #475569; }
-  .pipe .step.done    { background: #dcfce7; color: #166534; }
-  .pipe .step.fail    { background: #fee2e2; color: #991b1b; }
-  .pipe .step.skip    { background: #f1f5f9; color: #94a3b8; }
+  .pipe .step { flex: 1; min-width: 70px; text-align: center; font-size: 12px; padding: 8px 4px; border-radius: 6px; background: #e2e8f0; color: #64748b; border: 1px solid transparent; }
+  .pipe .step.done    { background: #dcfce7; color: #166534; font-weight: 600; }
+  .pipe .step.fail    { background: #fee2e2; color: #991b1b; font-weight: 600; }
+  .pipe .step.skip    { background: #fff; color: #64748b; border: 1px dashed #cbd5e1; }
+  .pipe .step.pending { opacity: 0.5; }
+  .pipe .step.current { background: #dbeafe; color: #1d4ed8; font-weight: 600; }
   .pipe .arrow { color: #94a3b8; }
   .cols { display: flex; gap: 12px; align-items: flex-start; }
   .col { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px; }
@@ -83,7 +85,15 @@
     document.getElementById('updated').textContent = updated;
 
     var pipe = document.getElementById('pipeline');
-    (d.pipeline || []).forEach(function (s, i) { if (i > 0) pipe.appendChild(el('span','arrow','→')); pipe.appendChild(el('div','step ' + (s.state || 'pending'), s.stage)); });
+    (d.pipeline || []).forEach(function (s, i) {
+      if (i > 0) pipe.appendChild(el('span','arrow','→'));
+      var state = s.state || 'pending';
+      var label = s.stage;
+      if (state === 'done') label = '✓ ' + label;
+      else if (state === 'fail') label = '✗ ' + label;
+      else if (state === 'skip') label = label + ' · 跳过';
+      pipe.appendChild(el('div','step ' + state, label));
+    });
 
     var FACTS = [['profile','配置'],['device','芯片'],['core','内核'],['apid','AP ID'],['interface','接口'],['gdb_port','GDB 端口'],['console_port','串口'],['vector_table_address','向量表'],['steady_state','稳态停点'],['elf','ELF'],['stop_when','成功标准'],['max_consecutive_fail','失败上限']];
     var board = document.getElementById('board');
