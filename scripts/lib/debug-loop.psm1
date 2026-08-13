@@ -732,4 +732,13 @@ function ConvertTo-DashboardHtml {
     return $template.Replace('__DASHBOARD_DATA__', $json)
 }
 
-Export-ModuleMember -Function Read-BoardConfig, Test-BoardConfig, Resolve-GdbServerExe, Resolve-GdbExe, New-GdbLoadScript, Invoke-GdbLoad, ConvertTo-HexValue, Get-Stm32ReadValue, Test-MaskGate, Test-RangeGate, Test-FileCheckGate, Get-TrailingConsecutiveCount, Get-SerialEvidenceMeta, ConvertTo-Stm32BinaryDump, Read-WordAtOffset, Test-MemoryExpectGate, Test-MemoryDumpConfig, Test-SteadyStateEnabled, ConvertTo-FileSafeName, New-MemoryDumpFilePath, Get-Stm32ReadCount, Get-DashboardData, ConvertTo-DashboardHtml
+function Clear-StaleEvidence {
+    [CmdletBinding()]
+    param([Parameter(Mandatory=$true)][string]$OutputDir)
+    # Remove the previous run's summary + iteration dirs so the dashboard reflects
+    # THIS run (shows "running", not a stale "success") from the first iteration on.
+    Get-ChildItem -LiteralPath $OutputDir -Filter 'result.json' -File -ErrorAction SilentlyContinue | Remove-Item -Force
+    Get-ChildItem -LiteralPath $OutputDir -Directory -Filter 'iteration-*' -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Export-ModuleMember -Function Read-BoardConfig, Test-BoardConfig, Resolve-GdbServerExe, Resolve-GdbExe, New-GdbLoadScript, Invoke-GdbLoad, ConvertTo-HexValue, Get-Stm32ReadValue, Test-MaskGate, Test-RangeGate, Test-FileCheckGate, Get-TrailingConsecutiveCount, Get-SerialEvidenceMeta, ConvertTo-Stm32BinaryDump, Read-WordAtOffset, Test-MemoryExpectGate, Test-MemoryDumpConfig, Test-SteadyStateEnabled, ConvertTo-FileSafeName, New-MemoryDumpFilePath, Get-Stm32ReadCount, Get-DashboardData, ConvertTo-DashboardHtml, Clear-StaleEvidence

@@ -89,6 +89,19 @@ Assert-True ($dFail.stop_reason -eq 'max_consecutive_fail:3') 'stop_reason popul
 $dErr = Get-DashboardData -Config $cfg -LogsDir $logs -TasksPath $tasksPath
 Assert-True ($dErr.status -eq 'error') 'corrupt result.json -> status=error'
 
+# --- Clear-StaleEvidence ---
+$clearDir = Join-Path $tmp 'clear-test'
+New-Item -ItemType Directory -Force -Path (Join-Path $clearDir 'iteration-1'), (Join-Path $clearDir 'iteration-2') | Out-Null
+[IO.File]::WriteAllText((Join-Path $clearDir 'result.json'), '{}')
+[IO.File]::WriteAllText((Join-Path $clearDir 'iteration-1\iteration.json'), '{}')
+[IO.File]::WriteAllText((Join-Path $clearDir 'iteration-2\iteration.json'), '{}')
+[IO.File]::WriteAllText((Join-Path $clearDir 'keep.raw'), 'x')
+Clear-StaleEvidence -OutputDir $clearDir
+Assert-True (-not (Test-Path -LiteralPath (Join-Path $clearDir 'result.json'))) 'result.json cleared'
+Assert-True (-not (Test-Path -LiteralPath (Join-Path $clearDir 'iteration-1'))) 'iteration-1 cleared'
+Assert-True (-not (Test-Path -LiteralPath (Join-Path $clearDir 'iteration-2'))) 'iteration-2 cleared'
+Assert-True (Test-Path -LiteralPath (Join-Path $clearDir 'keep.raw')) 'non-iteration file preserved'
+
 # --- ConvertTo-DashboardHtml ---
 $template = Join-Path $PSScriptRoot '..\report-template.html'
 $html = ConvertTo-DashboardHtml -Data $d -TemplatePath $template

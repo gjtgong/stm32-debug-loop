@@ -82,6 +82,9 @@ if (-not $DryRun) {
         Write-Output 'PREFLIGHT_FAIL'
         exit 1
     }
+    # Fresh run: clear the previous run's evidence so the dashboard reflects THIS
+    # run ("running" from the first iteration, not a stale "success").
+    Clear-StaleEvidence -OutputDir $OutputDir
 }
 
 # Deterministic register reads: when project.steady_state is set AND there are
