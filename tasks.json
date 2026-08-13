@@ -1,0 +1,6 @@
+{
+  "tasks": [
+    { "id": "boot-check", "title": "检查 BOOT 拨码", "done": true,  "note": "BOOT1=1/BOOT0=0" },
+    { "id": "com-check",  "title": "核对 COM 口",   "done": false }
+  ]
+}
