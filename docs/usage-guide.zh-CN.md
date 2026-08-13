@@ -52,6 +52,21 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run_debug_loop.ps1 `
 
 工具本身与板子无关，**板子差异全在 config（.psd1）文件**。换板 = 新建一个 profile。
 
+### 换工程（同一块板子，只换 ELF） vs 换板子
+
+- **换工程**（板子不变，只换 app/ELF）：改 3 处即可 ——
+  1. `project.elf`：新 ELF 的绝对路径；
+  2. `project.vector_table_address`：新 `.isr_vector` 的 LMA（**必须 `readelf` 确认，别猜**，见下方步骤 3）；
+  3. `judgment.expected_regex` / `fail_regex` + 对应 `evidence_check`：新 app 的串口特征 / 证据门。
+  `target.*` / `serial.*` / `cube_programmer` / `external_loader` 等板级项**不动**。
+
+```powershell
+# 换工程：复制现有 profile，只改 elf / vector_table_address / 正则
+Copy-Item profiles\atk-cnn647b.config.psd1 profiles\my-new-app.config.psd1
+```
+
+- **换板子**：下面全字段都要填（复制 `config.example.psd1` 或现有 profile 从头填）。
+
 ### 步骤
 
 **1. 复制模板**
