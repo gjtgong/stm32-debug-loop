@@ -12,7 +12,7 @@
   .hdr .name { font-weight: 700; font-size: 15px; }
   .hdr .time { margin-left: auto; font-size: 12px; color: #9ca3af; }
   .badge { font-size: 12px; padding: 2px 10px; border-radius: 999px; font-weight: 600; }
-  .badge.ok   { background: #16a34a; }
+  .badge.ok   { background: #15803d; }
   .badge.bad  { background: #dc2626; }
   .badge.run  { background: #2563eb; }
   .badge.idle { background: #64748b; }
@@ -39,7 +39,7 @@
   .pill.pass { background: #dcfce7; color: #166534; }
   .pill.fail { background: #fee2e2; color: #991b1b; }
   .pill.pend { background: #f1f5f9; color: #64748b; }
-  .section-label { font-size: 10px; text-transform: uppercase; letter-spacing: .05em; color: #94a3b8; margin: 10px 0 4px; }
+  .section-label { font-size: 10px; letter-spacing: .05em; color: #94a3b8; margin: 10px 0 4px; }
   .task { font-size: 12px; padding: 4px 0; color: #334155; }
   .task .ck { display: inline-block; width: 13px; height: 13px; border: 1.5px solid #94a3b8; border-radius: 3px; margin-right: 7px; vertical-align: -2px; }
   .task .ck.on { background: #16a34a; border-color: #16a34a; }
@@ -76,7 +76,9 @@
     ((d.board && d.board.profile) ? d.board.profile : '未命名板子') + ((d.board && d.board.device) ? ' · ' + d.board.device : '');
   var st = STATUS[d.status] || STATUS.not_run;
   var badge = document.getElementById('status-badge'); badge.textContent = st.text; badge.className = 'badge ' + st.cls;
-  document.getElementById('updated').textContent = '更新于 ' + (d.generated_utc || '') + ' · 第 ' + (d.iterations_run || 0) + ' 轮';
+  var updated = '更新于 ' + (d.generated_utc || '') + ' · 第 ' + (d.iterations_run || 0) + ' 轮';
+  if (d.stop_reason) updated += ' · ' + d.stop_reason;
+  document.getElementById('updated').textContent = updated;
 
   var pipe = document.getElementById('pipeline');
   (d.pipeline || []).forEach(function (s, i) { if (i > 0) pipe.appendChild(el('span','arrow','→')); pipe.appendChild(el('div','step ' + (s.state || 'pending'), s.stage)); });
@@ -87,9 +89,13 @@
 
   var prog = document.getElementById('progress');
   prog.appendChild(el('div','criterion','成功标准：' + (d.criterion || '')));
-  var bar = el('div','bar'); var fill = el('div','fill');
-  if (d.board && /^consecutive_pass:(\d+)$/.test(d.board.stop_when || '')) { var n = parseInt(RegExp.$1, 10); var cp = d.consecutive_pass || 0; fill.style.width = (n > 0 ? Math.min(100, Math.round(cp / n * 100)) : 0) + '%'; prog.appendChild(el('div','criterion','连续合格 ' + cp + '/' + n)); }
-  bar.appendChild(fill); prog.appendChild(bar);
+  if (d.board && /^consecutive_pass:(\d+)$/.test(d.board.stop_when || '')) {
+    var n = parseInt(RegExp.$1, 10); var cp = d.consecutive_pass || 0;
+    var bar = el('div','bar'); var fill = el('div','fill');
+    fill.style.width = (n > 0 ? Math.min(100, Math.round(cp / n * 100)) : 0) + '%';
+    bar.appendChild(fill); prog.appendChild(bar);
+    prog.appendChild(el('div','criterion','连续合格 ' + cp + '/' + n));
+  }
   var rounds = el('div','rounds');
   (d.rounds || []).forEach(function (r) {
     var row = el('div','rowit'); row.appendChild(el('span','n','#' + r.iteration));

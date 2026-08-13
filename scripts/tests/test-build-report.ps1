@@ -99,5 +99,25 @@ if ($html -match '<script type="application/json" id="data">([\s\S]*?)</script>'
 }
 else { Assert-True $false 'embedded data JSON not found' }
 
+# --- ConvertTo-DashboardHtml throw guards ---
+$threw = $false
+try { ConvertTo-DashboardHtml -Data $d -TemplatePath (Join-Path $tmp 'nope.html') | Out-Null } catch { $threw = $true }
+Assert-True $threw 'missing template throws'
+
+$noPlaceholder = Join-Path $tmp 'no-placeholder.html'
+[IO.File]::WriteAllText($noPlaceholder, '<html><body>no placeholder</body></html>')
+$threw = $false
+try { ConvertTo-DashboardHtml -Data $d -TemplatePath $noPlaceholder | Out-Null } catch { $threw = $true }
+Assert-True $threw 'missing placeholder throws'
+
+# --- </script> in data is escaped and round-trips (no breakout) ---
+$dScript = [ordered]@{ status = 'success'; evil = '</script>' }
+$hScript = ConvertTo-DashboardHtml -Data $dScript -TemplatePath $template
+if ($hScript -match '<script type="application/json" id="data">([\s\S]*?)</script>') {
+    $parsedScript = $matches[1] | ConvertFrom-Json
+    Assert-True ($parsedScript.evil -eq '</script>') 'escaped </script> round-trips (no breakout)'
+}
+else { Assert-True $false 'data script tag not found (breakout?)' }
+
 Remove-Item -LiteralPath $tmp -Recurse -Force
 Complete-Test 'TEST-BUILD-REPORT'

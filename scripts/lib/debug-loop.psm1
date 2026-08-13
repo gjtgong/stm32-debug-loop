@@ -712,7 +712,7 @@ function ConvertTo-DashboardHtml {
     )
     if (-not (Test-Path -LiteralPath $TemplatePath)) { throw "template not found: $TemplatePath" }
     $template = [System.IO.File]::ReadAllText($TemplatePath)
-    if ($template -notmatch '__DASHBOARD_DATA__') { throw 'template missing __DASHBOARD_DATA__ placeholder' }
+    if (-not $template.Contains('__DASHBOARD_DATA__')) { throw 'template missing __DASHBOARD_DATA__ placeholder' }
     $json = $Data | ConvertTo-Json -Depth 8
     # Prevent an injected "</script>" in data from closing the script tag.
     $json = $json.Replace('</', '<\/')
