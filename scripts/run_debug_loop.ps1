@@ -35,6 +35,18 @@ if (-not $ResetMethod) { $ResetMethod = $cfg.reset.method }
 $captureSec = $cfg.judgment.capture_sec
 $gdbTmpl = Join-Path $PSScriptRoot 'gdb_load.gdb.tmpl'
 
+# Regenerate the visual dashboard after each iteration and once at the end.
+# Best-effort: a report failure must never break the debug loop itself.
+function Invoke-DashboardRefresh {
+    try {
+        & (Join-Path $PSScriptRoot 'build_report.ps1') `
+            -Config $Config -LogsDir $OutputDir -Output (Join-Path $OutputDir 'report.html') 2>&1 | Out-Null
+    }
+    catch {
+        Write-Output "WARNING dashboard refresh failed: $($_.Exception.Message)"
+    }
+}
+
 # Optional evidence gates + loop stop criterion (additive; absent = no gates, run all iterations)
 $evidenceCheck = @()
 if ($cfg.ContainsKey('evidence_check')) { $evidenceCheck = @($cfg.evidence_check) }
@@ -473,6 +485,7 @@ for ($i = 1; $i -le $Iterations; $i++) {
         $stopReason = "max_consecutive_fail:$maxConsecutiveFail"
         break
     }
+    Invoke-DashboardRefresh
 }
 
 # final task status: early success wins; 'iterations' mode succeeds on a qualified last round
@@ -493,5 +506,6 @@ if (-not $DryRun) {
         rounds          = $rounds
     }
     ($result | ConvertTo-Json -Depth 6) | Set-Content -LiteralPath (Join-Path $OutputDir 'result.json') -Encoding UTF8
+    Invoke-DashboardRefresh
 }
 Write-Output 'LOOP_DONE'
