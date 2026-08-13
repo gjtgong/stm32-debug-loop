@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+﻿# SPDX-License-Identifier: Apache-2.0
 Set-StrictMode -Version 2.0
 
 function Read-BoardConfig {
@@ -525,4 +525,179 @@ function Get-Stm32ReadCount {
     return [long]([Math]::Ceiling([double]$Length / $widthBytes) * $widthBytes)
 }
 
-Export-ModuleMember -Function Read-BoardConfig, Test-BoardConfig, Resolve-GdbServerExe, Resolve-GdbExe, New-GdbLoadScript, Invoke-GdbLoad, ConvertTo-HexValue, Get-Stm32ReadValue, Test-MaskGate, Test-RangeGate, Test-FileCheckGate, Get-TrailingConsecutiveCount, Get-SerialEvidenceMeta, ConvertTo-Stm32BinaryDump, Read-WordAtOffset, Test-MemoryExpectGate, Test-MemoryDumpConfig, Test-SteadyStateEnabled, ConvertTo-FileSafeName, New-MemoryDumpFilePath, Get-Stm32ReadCount
+function Get-Prop {
+    [CmdletBinding()]
+    param($Obj, [Parameter(Mandatory=$true)][string]$Name, $Default = $null)
+    if ($null -eq $Obj) { return $Default }
+    try {
+        $v = $Obj.$Name
+        if ($null -eq $v) { return $Default }
+        return $v
+    }
+    catch { return $Default }
+}
+
+function Get-PipelineStates {
+    [CmdletBinding()]
+    param($Round)
+    $stages = @('编译', '烧录/运行', '串口判定', '证据门', '复位')
+    $states = @('pending', 'pending', 'pending', 'pending', 'pending')
+    if ($null -ne $Round) {
+        $b = [string](Get-Prop $Round 'build')
+        $states[0] = if ($b -eq 'skipped') { 'skipped' } elseif ($b -match 'fail') { 'fail' } elseif ($b -eq 'done') { 'done' } else { 'pending' }
+        $l = [string](Get-Prop $Round 'load')
+        $states[1] = if ($l -eq 'main-hit') { 'done' } elseif ($l -in @('error', 'disconnected')) { 'fail' } elseif ($l -eq 'loaded-unknown') { 'done' } else { 'pending' }
+        $j = [string](Get-Prop $Round 'judge')
+        $states[2] = if ($j -eq 'pass') { 'done' } elseif ($j -in @('fail', 'error', 'unknown')) { 'fail' } elseif ($j -eq 'visual-fallback') { 'skipped' } else { 'pending' }
+        $states[3] = if ([bool](Get-Prop $Round 'qualified' $false)) { 'done' } else { 'fail' }
+        $r = [string](Get-Prop $Round 'reset')
+        $re = [int](Get-Prop $Round 'reset_exit' 0)
+        $states[4] = if ($r -eq 'none') { 'skipped' } elseif ($re -eq 0) { 'done' } else { 'fail' }
+    }
+    $out = @()
+    for ($i = 0; $i -lt $stages.Count; $i++) {
+        $out += [ordered]@{ stage = $stages[$i]; state = $states[$i] }
+    }
+    return ,$out
+}
+
+function Get-DashboardData {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)][hashtable]$Config,
+        [Parameter(Mandatory=$true)][string]$LogsDir,
+        [string]$TasksPath = 'tasks.json',
+        [string]$ProfileName = ''
+    )
+    $warnings = [System.Collections.Generic.List[string]]::new()
+
+    $target = if ($Config.ContainsKey('target')) { $Config.target } else { @{} }
+    $serialCfg = if ($Config.ContainsKey('serial')) { $Config.serial } else { @{} }
+    $project = if ($Config.ContainsKey('project')) { $Config.project } else { @{} }
+    $loopCfg = if ($Config.ContainsKey('loop')) { $Config.loop } else { @{} }
+
+    $stopWhen = if ($loopCfg.ContainsKey('stop_when')) { [string]$loopCfg.stop_when } else { 'iterations' }
+    $maxConsecutiveFail = if ($loopCfg.ContainsKey('max_consecutive_fail')) { [int]$loopCfg.max_consecutive_fail } else { 3 }
+
+    $criterion = '跑满轮次'
+    if ($stopWhen -eq 'first_pass') { $criterion = '首次合格' }
+    elseif ($stopWhen -match '^consecutive_pass:(\d+)$') { $criterion = "连续 $($Matches[1]) 轮合格" }
+
+    $board = [ordered]@{
+        profile       = $ProfileName
+        device        = if ($target.ContainsKey('device')) { [string]$target.device } else { '' }
+        core          = if ($target.ContainsKey('core')) { [string]$target.core } else { '' }
+        apid          = if ($target.ContainsKey('apid')) { [string]$target.apid } else { '' }
+        interface     = if ($target.ContainsKey('interface')) { [string]$target.interface } else { '' }
+        gdb_port      = if ($target.ContainsKey('gdb_port')) { [string]$target.gdb_port } else { '' }
+        console_port  = if ($serialCfg.ContainsKey('console_port')) { [string]$serialCfg.console_port } else { '' }
+        vector_table_address = if ($project.ContainsKey('vector_table_address')) { [string]$project.vector_table_address } else { '' }
+        steady_state  = if ($project.ContainsKey('steady_state')) { [string]$project.steady_state } else { '' }
+        elf           = if ($project.ContainsKey('elf')) { [string]$project.elf } else { '' }
+        stop_when     = $stopWhen
+        max_consecutive_fail = $maxConsecutiveFail
+    }
+
+    $iterDirs = @()
+    if (Test-Path -LiteralPath $LogsDir) {
+        $iterDirs = @(Get-ChildItem -LiteralPath $LogsDir -Directory -Filter 'iteration-*' -ErrorAction SilentlyContinue |
+            ForEach-Object {
+                $n = if ($_.Name -match '^iteration-(\d+)$') { [int]$Matches[1] } else { 0 }
+                [pscustomobject]@{ Dir = $_; N = $n }
+            } | Sort-Object N)
+    }
+
+    $roundsList = [System.Collections.Generic.List[object]]::new()
+    foreach ($it in $iterDirs) {
+        $itJson = Join-Path $it.Dir.FullName 'iteration.json'
+        $iteration = $it.N; $build = ''; $load = ''; $judge = 'unknown'; $qualified = $false
+        $status = 'unknown'; $reset = ''; $resetExit = 0; $gates = @(); $evidence = $it.Dir.Name
+        if (Test-Path -LiteralPath $itJson) {
+            try {
+                $obj = Get-Content -Raw -Encoding UTF8 -LiteralPath $itJson | ConvertFrom-Json
+                $iteration = [int](Get-Prop $obj 'iteration' $it.N)
+                $build = [string](Get-Prop $obj 'build')
+                $load = [string](Get-Prop $obj 'load')
+                $judgeObj = Get-Prop $obj 'judge' $null
+                if ($null -ne $judgeObj) { $judge = [string](Get-Prop $judgeObj 'status' 'unknown') }
+                $qualified = [bool](Get-Prop $obj 'qualified' $false)
+                $status = [string](Get-Prop $obj 'status' 'unknown')
+                $reset = [string](Get-Prop $obj 'reset')
+                $resetExit = [int](Get-Prop $obj 'reset_exit' 0)
+                $evidence = [string](Get-Prop $obj 'evidence' $it.Dir.Name)
+                $gObj = Get-Prop $obj 'gates' $null
+                if ($null -ne $gObj) {
+                    $gates = @($gObj | ForEach-Object {
+                        [ordered]@{ type = [string](Get-Prop $_ 'type'); label = [string](Get-Prop $_ 'label'); pass = [bool](Get-Prop $_ 'pass' $false); detail = [string](Get-Prop $_ 'detail') }
+                    })
+                }
+            }
+            catch { $warnings.Add("iteration.json unreadable: $itJson") }
+        }
+        else { $warnings.Add("missing iteration.json: $($it.Dir.Name)") }
+        $roundsList.Add([ordered]@{
+            iteration = $iteration; build = $build; load = $load; judge = $judge
+            qualified = $qualified; status = $status; reset = $reset; reset_exit = $resetExit
+            gates = $gates; evidence = $evidence
+        })
+    }
+    $rounds = @($roundsList)
+
+    $resultJson = Join-Path $LogsDir 'result.json'
+    $result = $null
+    if (Test-Path -LiteralPath $resultJson) {
+        try { $result = Get-Content -Raw -Encoding UTF8 -LiteralPath $resultJson | ConvertFrom-Json }
+        catch { $warnings.Add("result.json unreadable: $resultJson") }
+    }
+    $status = 'not_run'
+    $stopReason = ''
+    $iterationsRun = $rounds.Count
+    if ($null -ne $result) {
+        $status = if ([string](Get-Prop $result 'task_status') -eq 'success') { 'success' } else { 'fail' }
+        $stopReason = [string](Get-Prop $result 'stop_reason')
+        $iterationsRun = [int](Get-Prop $result 'iterations_run' $rounds.Count)
+    }
+    elseif ($rounds.Count -gt 0) { $status = 'running' }
+
+    $consecutivePass = if ($rounds.Count -gt 0) { Get-TrailingConsecutiveCount $rounds $true } else { 0 }
+    $latest = if ($rounds.Count -gt 0) { $rounds[-1] } else { $null }
+    $gatesSummary = @(if ($null -ne $latest) { $latest.gates } else { @() })
+    $pipeline = Get-PipelineStates -Round $latest
+
+    $tasks = @()
+    if ($TasksPath -and (Test-Path -LiteralPath $TasksPath)) {
+        try {
+            $tj = Get-Content -Raw -Encoding UTF8 -LiteralPath $TasksPath | ConvertFrom-Json
+            if ($null -ne $tj -and $tj.PSObject.Properties['tasks']) {
+                foreach ($t in @($tj.tasks)) {
+                    if ($null -eq $t) { continue }
+                    $tasks += [ordered]@{
+                        id    = [string](Get-Prop $t 'id')
+                        title = [string](Get-Prop $t 'title')
+                        done  = [bool](Get-Prop $t 'done' $false)
+                        note  = [string](Get-Prop $t 'note')
+                    }
+                }
+            }
+        }
+        catch { $warnings.Add("tasks.json unreadable: $TasksPath") }
+    }
+    elseif ($TasksPath) { $warnings.Add("tasks.json not found: $TasksPath") }
+
+    return [ordered]@{
+        generated_utc    = [DateTime]::UtcNow.ToString('o')
+        status           = $status
+        stop_reason      = $stopReason
+        criterion        = $criterion
+        iterations_run   = $iterationsRun
+        consecutive_pass = $consecutivePass
+        board            = $board
+        rounds           = $rounds
+        pipeline         = $pipeline
+        gates_summary    = $gatesSummary
+        tasks            = $tasks
+        warnings         = @($warnings)
+    }
+}
+
+Export-ModuleMember -Function Read-BoardConfig, Test-BoardConfig, Resolve-GdbServerExe, Resolve-GdbExe, New-GdbLoadScript, Invoke-GdbLoad, ConvertTo-HexValue, Get-Stm32ReadValue, Test-MaskGate, Test-RangeGate, Test-FileCheckGate, Get-TrailingConsecutiveCount, Get-SerialEvidenceMeta, ConvertTo-Stm32BinaryDump, Read-WordAtOffset, Test-MemoryExpectGate, Test-MemoryDumpConfig, Test-SteadyStateEnabled, ConvertTo-FileSafeName, New-MemoryDumpFilePath, Get-Stm32ReadCount, Get-DashboardData
