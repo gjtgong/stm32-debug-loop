@@ -84,14 +84,23 @@
     if (d.stop_reason) updated += ' · ' + d.stop_reason;
     document.getElementById('updated').textContent = updated;
 
+    var STAGES = ['编译', '烧录/运行', '串口判定', '证据门', '复位'];
+    var cur = d.current_stage || '';
+    var curIdx = cur ? STAGES.indexOf(cur) : -1;
     var pipe = document.getElementById('pipeline');
     (d.pipeline || []).forEach(function (s, i) {
       if (i > 0) pipe.appendChild(el('span','arrow','→'));
       var state = s.state || 'pending';
+      if (curIdx >= 0) {
+        var idx = STAGES.indexOf(s.stage);
+        if (idx === curIdx) state = 'current';
+        else if (idx > curIdx) state = 'pending';
+      }
       var label = s.stage;
       if (state === 'done') label = '✓ ' + label;
       else if (state === 'fail') label = '✗ ' + label;
       else if (state === 'skip') label = label + ' · 跳过';
+      else if (state === 'current') label = '▶ ' + label;
       pipe.appendChild(el('div','step ' + state, label));
     });
 

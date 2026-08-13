@@ -47,6 +47,17 @@ function Invoke-DashboardRefresh {
     }
 }
 
+# Write the current live stage to state.json so the dashboard can show "flow"
+# (which pipeline stage is in progress right now). Best-effort.
+function Set-RunState {
+    param([int]$Iteration, [string]$Stage)
+    try {
+        $statePath = Join-Path $OutputDir 'state.json'
+        (@{ iteration = $Iteration; stage = $Stage } | ConvertTo-Json -Compress) | Set-Content -LiteralPath $statePath -Encoding UTF8
+    }
+    catch { }
+}
+
 # Optional evidence gates + loop stop criterion (additive; absent = no gates, run all iterations)
 $evidenceCheck = @()
 if ($cfg.ContainsKey('evidence_check')) { $evidenceCheck = @($cfg.evidence_check) }
@@ -156,6 +167,7 @@ for ($i = 1; $i -le $Iterations; $i++) {
         }
         else {
             $serverStarted = $true
+            Set-RunState -Iteration $i -Stage 'load'
 
             # 3) generate gdb script (steady-state mode embeds break + x/ reads)
             $gdbScript = Join-Path $iterDir 'gdb_load.gdb'
@@ -196,6 +208,7 @@ for ($i = 1; $i -le $Iterations; $i++) {
             if ($gdbOut -match 'Breakpoint 1, main') { $load = 'main-hit' }
             elseif ($gdbOut -match 'Remote communication error|Target disconnected') { $load = 'disconnected' }
             else { $load = 'loaded-unknown' }
+            Set-RunState -Iteration $i -Stage 'judge'
 
             # 6) wait for serial capture + judge (base serial gate)
             $judge = [ordered]@{ status = 'visual-fallback'; reason = 'no console_port configured' }
@@ -223,6 +236,7 @@ for ($i = 1; $i -le $Iterations; $i++) {
             # 7) stop server (ST-Link must be free before register_read gates)
             & (Join-Path $PSScriptRoot 'gdb_server.ps1') -Config $Config -Action Stop -StateFile $serverState | Out-Null
             $serverStarted = $false
+            Set-RunState -Iteration $i -Stage 'gates'
 
             # 8) evidence gates: a round is qualified only if judge=pass AND all gates pass.
             #    register_read reads the target in its post-run (pre-reset) state.
@@ -399,6 +413,7 @@ for ($i = 1; $i -le $Iterations; $i++) {
             }
 
             # 9) reset (prepare next round; the target state was already captured above)
+            Set-RunState -Iteration $i -Stage 'reset'
             switch ($ResetMethod) {
                 'stlink_hard_reset' {
                     & (Join-Path $PSScriptRoot 'stlink_debug.ps1') -Action Reset -ResetType 2 -AllowTargetControl `

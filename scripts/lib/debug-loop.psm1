@@ -676,6 +676,21 @@ function Get-DashboardData {
     }
     elseif ($hasRealIteration) { $status = 'running' }
 
+    # Current stage during a live run (written by run_debug_loop.ps1 as it steps).
+    $currentStage = ''
+    if ($status -eq 'running') {
+        $stateJson = Join-Path $LogsDir 'state.json'
+        if (Test-Path -LiteralPath $stateJson) {
+            try {
+                $st = Get-Content -Raw -Encoding UTF8 -LiteralPath $stateJson | ConvertFrom-Json
+                $stageKey = [string](Get-Prop $st 'stage' $null)
+                $stageMap = @{ build = '编译'; load = '烧录/运行'; judge = '串口判定'; gates = '证据门'; reset = '复位' }
+                if ($stageKey -and $stageMap.ContainsKey($stageKey)) { $currentStage = $stageMap[$stageKey] }
+            }
+            catch { }
+        }
+    }
+
     $consecutivePass = if ($rounds.Count -gt 0) { Get-TrailingConsecutiveCount $rounds $true } else { 0 }
     $latest = if ($rounds.Count -gt 0) { $rounds[-1] } else { $null }
     $gatesSummary = @(if ($null -ne $latest) { $latest.gates } else { @() })
@@ -705,6 +720,7 @@ function Get-DashboardData {
         generated_utc    = [DateTime]::UtcNow.ToString('o')
         status           = $status
         stop_reason      = $stopReason
+        current_stage    = $currentStage
         criterion        = $criterion
         iterations_run   = $iterationsRun
         consecutive_pass = $consecutivePass
@@ -738,6 +754,7 @@ function Clear-StaleEvidence {
     # Remove the previous run's summary + iteration dirs so the dashboard reflects
     # THIS run (shows "running", not a stale "success") from the first iteration on.
     Get-ChildItem -LiteralPath $OutputDir -Filter 'result.json' -File -ErrorAction SilentlyContinue | Remove-Item -Force
+    Get-ChildItem -LiteralPath $OutputDir -Filter 'state.json' -File -ErrorAction SilentlyContinue | Remove-Item -Force
     Get-ChildItem -LiteralPath $OutputDir -Directory -Filter 'iteration-*' -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 }
 

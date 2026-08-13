@@ -50,6 +50,11 @@ $d2 = Get-DashboardData -Config $cfg -LogsDir $logs -TasksPath $tasksPath
 Assert-True ($d2.status -eq 'running') 'running when no result.json but iterations exist'
 Assert-True ($d2.iterations_run -eq 2) 'iterations_run = 2 when running'
 
+# --- current_stage from state.json while running ---
+[IO.File]::WriteAllText((Join-Path $logs 'state.json'), '{"iteration":1,"stage":"judge"}')
+$dState = Get-DashboardData -Config $cfg -LogsDir $logs -TasksPath $tasksPath
+Assert-True ($dState.current_stage -eq '串口判定') 'current_stage mapped from state.json'
+
 # --- not_run state (empty logs) ---
 $emptyLogs = Join-Path $tmp 'logs-empty'
 New-Item -ItemType Directory -Force -Path $emptyLogs | Out-Null
